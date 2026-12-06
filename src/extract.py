@@ -24,81 +24,23 @@ if not secopii_api_url:
 app_token = os.getenv("SOCRATA_APP_TOKEN")  # optional but recommended
 
 
-def extract_data(where_clause=None, max_retries=3) -> pd.DataFrame:
-    """Extract data from the SECOP II API using keyset pagination on :id.
+def extract_page(
+    api_url: str,
+    where_clause: str | None = None,
+    limit: int = 5000,
+    max_retries: int = 3,
+) -> list[dict]:
+    """Fetch a single page of raw records (all columns + :id) from a Socrata API endpoint.
 
-    Args:
-        where_clause: WHERE clause to filter the data.
-        max_retries: how many times to retry after a recoverable error.
-
-    Returns:
-        pd.DataFrame: the extracted data, or an empty DataFrame if there is no more data.
-
-    Raises:
-        ExtractionError: if the API returns a non-recoverable error, or if every retry fails.
+    Uses keyset pagination ordering on `:id ASC` with exponential backoff on recoverable errors.
     """
-    limit = 5000
-
-    columns = [
-        # location
-        "departamento",
-        "ciudad",
-        # entity
-        "codigo_entidad",
-        "nit_entidad",
-        "nombre_entidad",
-        "orden",
-        "sector",
-        "rama",
-        # contract
-        "id_contrato",
-        "estado_contrato",
-        "tipo_de_contrato",
-        "liquidaci_n",
-        "obligaci_n_ambiental",
-        "espostconflicto",
-        "valor_del_contrato",
-        "valor_pendiente_de_pago",
-        "valor_pagado",
-        "entidad_centralizada",
-        "modalidad_de_contratacion",
-        "origen_de_los_recursos",
-        "destino_gasto",
-        "habilita_pago_adelantado",
-        "obligaciones_postconsumo",
-        "reversion",
-        "valor_de_pago_adelantado",
-        "valor_facturado",
-        "valor_amortizado",
-        "valor_pendiente_de",
-        "valor_pendiente_de_ejecucion",
-        "dias_adicionados",
-        "duraci_n_del_contrato",
-        "el_contrato_puede_ser_prorrogado",
-        # provider
-        "codigo_proveedor",
-        "tipodocproveedor",
-        "documento_proveedor",
-        "proveedor_adjudicado",
-        "es_pyme",
-        "es_grupo",
-        # dates
-        "fecha_de_firma",
-        "fecha_de_inicio_del_contrato",
-        "fecha_de_fin_del_contrato",
-        "fecha_inicio_liquidacion",
-        "fecha_fin_liquidacion",
-        "ultima_actualizacion",
-    ]
-
-    select_columns = [":id"] + columns  # include the system column too
-
-    params = {
-        "$select": ",".join(select_columns),
-        "$where": where_clause,
+    params: dict[str, str | int] = {
+        "$select": "*,:id",
         "$order": ":id ASC",
         "$limit": limit,
     }
+    if where_clause:
+        params["$where"] = where_clause
 
     headers = {"X-App-Token": app_token} if app_token else {}
 
@@ -108,33 +50,54 @@ def extract_data(where_clause=None, max_retries=3) -> pd.DataFrame:
         if attempt > 0:
             logger.warning(f"{last_error}. Retrying in {delay}s (attempt {attempt}/{max_retries})...")
             time.sleep(delay)
-            delay *= 2  # exponential backoff
+            delay *= 2
 
         try:
             logger.info(f"Starting data extraction with WHERE clause: {where_clause}")
-            response = requests.get(secopii_api_url, params=params, headers=headers, timeout=(60, 120))
+            response = requests.get(api_url, params=params, headers=headers, timeout=(60, 120))
 
             if response.status_code == 200:
                 data = response.json()
                 if not data:
                     logger.info("No more data to fetch.")
-                    return pd.DataFrame()  # Return an empty DataFrame instead of False
+                    return []
 
-                df_data = pd.DataFrame(data)
-                df_data = df_data.reindex(columns=select_columns)  # include ':id' + original columns
-
-                logger.info(f"Fetched {len(df_data)} records...")
-                return df_data
+                logger.info(f"Fetched {len(data)} records...")
+                return data
 
             recoverable_errors = [429, 500, 502, 503, 504, 408]
             if response.status_code in recoverable_errors:
                 last_error = f"Recoverable error: HTTP {response.status_code}"
-                continue  # Retry the request
+                continue
 
             raise ExtractionError(f"SECOP II API returned HTTP {response.status_code}: {response.text[:500]}")
 
         except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
             last_error = f"Request failed: {e}"
-            continue  # Retry the request
+            continue
 
     raise ExtractionError(f"Max retries ({max_retries}) exceeded. Last error: {last_error}")
+
+
+def extract_data(
+    where_clause: str | None = None,
+    max_retries: int = 3,
+    api_url: str | None = None,
+    limit: int = 5000,
+) -> pd.DataFrame:
+    """Extract a page from the SECOP II API as a DataFrame (all columns, with `:id` first)."""
+    records = extract_page(
+        api_url=api_url or secopii_api_url,
+        where_clause=where_clause,
+        limit=limit,
+        max_retries=max_retries,
+    )
+    if not records:
+        return pd.DataFrame()
+
+    df_data = pd.DataFrame(records)
+    if ":id" in df_data.columns:
+        ordered_cols = [":id"] + [col for col in df_data.columns if col != ":id"]
+        df_data = df_data[ordered_cols]
+
+    return df_data

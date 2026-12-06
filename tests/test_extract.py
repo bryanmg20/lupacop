@@ -33,13 +33,14 @@ def mock_get(monkeypatch, *outcomes):
 
 
 def test_returns_dataframe_with_selected_columns(monkeypatch):
-    mock_get(monkeypatch, make_response(200, [{":id": "row-1", "departamento": "Quindio"}]))
+    get = mock_get(monkeypatch, make_response(200, [{":id": "row-1", "departamento": "Quindio"}]))
 
     df = extract_data("fecha_de_firma IS NOT NULL")
 
     assert len(df) == 1
     assert df.columns[0] == ":id"
     assert df.iloc[0]["departamento"] == "Quindio"
+    assert get.call_args.kwargs["params"]["$select"] == "*,:id"
 
 
 def test_returns_empty_dataframe_when_no_more_data(monkeypatch):
