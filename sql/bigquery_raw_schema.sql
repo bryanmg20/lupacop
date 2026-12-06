@@ -22,3 +22,20 @@ CLUSTER BY record_id
 OPTIONS (
   description = 'Append-only raw SECOP II electronic contracts'
 );
+
+CREATE TABLE IF NOT EXISTS `lupacop-data.raw.ingestion_runs` (
+  run_id STRING NOT NULL OPTIONS (description = 'Unique UUID for the pipeline run'),
+  source STRING NOT NULL OPTIONS (description = 'SECOP II source name (e.g. contracts, processes, amendments)'),
+  mode STRING NOT NULL OPTIONS (description = 'Run mode: initial or incremental'),
+  started_at TIMESTAMP NOT NULL OPTIONS (description = 'UTC timestamp when the run started'),
+  finished_at TIMESTAMP OPTIONS (description = 'UTC timestamp when the run finished'),
+  status STRING NOT NULL OPTIONS (description = 'Run outcome: running, succeeded, or failed'),
+  error STRING OPTIONS (description = 'Error message if the run failed'),
+  rows_fetched INT64 NOT NULL OPTIONS (description = 'Total rows downloaded from the source API'),
+  rows_loaded INT64 NOT NULL OPTIONS (description = 'Total rows appended to the raw table')
+)
+PARTITION BY DATE(started_at)
+CLUSTER BY source, status
+OPTIONS (
+  description = 'Audit log of SECOP II raw ingestion pipeline runs'
+);
