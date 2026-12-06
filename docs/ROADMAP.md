@@ -179,6 +179,7 @@ More datasets are added only when they answer a new user question (see *Later*).
 
 ### [Unreleased]
 - Roadmap updated to Google Cloud (BigQuery + GCS) ELT, `dbt-bigquery`, single-source vertical slice (`contracts`) in Phase 1, and hybrid RAG + Text-to-SQL + charts (`LupaCop`) as the `v1.0.0` product vision.
+- Phase 1 raw layer implemented on BigQuery + GCS (`#22`–`#25`) and validated with a bounded backfill + incremental run (`#26`, metrics recorded in `docs/backfill_metrics.md`).
 
 ### [0.1.1] — pipeline fixes
 - API errors fail the run (non-zero exit) instead of ending it as if there were no more data (#10).
