@@ -57,7 +57,7 @@ More datasets are added only when they answer a new user question (see *Later*).
 ## 4. Principles
 
 1. **The repo always works.** Legacy PostgreSQL ETL is preserved in git tags (`v0.1.0`, `v0.1.1`) while the codebase moves to BigQuery ELT.
-2. **One phase = one milestone + PRs to `main` + one tag** (`v0.2.0`, `v0.3.0`, …, `v1.0.0`).
+2. **One phase = one milestone + PRs to `main`; git tags/releases are reserved for product milestones** (e.g., `v0.2.0` for the natural-language search MVP over BigQuery, and `v1.0.0` for the public web app).
 3. **Everything reaches `main` through a PR** (branch protection is active). Code changes also need a green CI.
 4. **Verifiable answers first:** every AI answer or chart must be grounded in exact BigQuery SQL results with traceable SECOP II contract/process links.
 5. **Every phase closes with evidence** in the README (screenshots, links, metrics) and with its "I should be able to explain" answered.
@@ -66,7 +66,7 @@ More datasets are added only when they answer a new user question (see *Later*).
 
 ## 5. Phases
 
-### Phase 0 — Housekeeping · `v0.2.0`
+### Phase 0 — Housekeeping ✅
 **Technologies:** GitHub Projects, Milestones, GitHub Actions (CI), ruff, pre-commit, branch protection, CodeRabbit.
 
 **0.1 — Organization** ✅
@@ -84,7 +84,7 @@ More datasets are added only when they answer a new user question (see *Later*).
 
 **I should be able to explain:** my workflow (issue → branch → PR → CI → review → merge → tag).
 
-### Phase 1 — Raw layer in BigQuery + GCS (ETL → ELT) · `v0.3.0`
+### Phase 1 — Raw layer in BigQuery + GCS (ETL → ELT) ✅
 **Technologies:** Google Cloud BigQuery, Cloud Storage (GCS), ELT / bronze layer concepts.
 
 - BigQuery `raw` dataset (`lupacop-data`, `us-central1`) with append-only `raw.contracts` storing **all columns** returned by the API (including descriptive text fields needed later for RAG)
@@ -95,7 +95,7 @@ More datasets are added only when they answer a new user question (see *Later*).
 
 **I should be able to explain:** why store raw data in BigQuery, why GCS for checkpoints instead of local files or BigQuery DML, and what happens if the pipeline fails mid-run or runs twice.
 
-### Phase 2 — dbt (`dbt-bigquery`) · `v0.4.0`
+### Phase 2 — dbt (`dbt-bigquery`)
 **Technologies:** `dbt-core`, `dbt-bigquery`, `dbt_utils`, dbt docs.
 
 - Staging (`clean`) → marts (`gold`) models in BigQuery, migrating the cleaning and business rules from `src/transform/`
@@ -106,7 +106,7 @@ More datasets are added only when they answer a new user question (see *Later*).
 
 **I should be able to explain:** incremental models, why staging is separate from marts, OBT vs. star schema trade-offs in BigQuery, and what each data quality test catches.
 
-### Phase 3 — Orchestration & Automation · `v0.5.0`
+### Phase 3 — Orchestration & Automation
 **Technologies:** Apache Airflow (or lightweight Cloud Run Jobs + Cloud Scheduler — decide when starting based on cost/complexity).
 
 - Automated scheduled ELT runs (extract → BigQuery raw → dbt build → quality checks)
@@ -115,7 +115,7 @@ More datasets are added only when they answer a new user question (see *Later*).
 
 **I should be able to explain:** what happens when a task fails, how to backfill without duplicates, and trade-offs between Airflow and serverless scheduling.
 
-### Phase 4 — Hybrid RAG + Text-to-SQL Backend · `v0.6.0`
+### Phase 4 — Hybrid RAG + Text-to-SQL Backend · `v0.2.0` (MVP)
 **Technologies:** BigQuery `VECTOR_SEARCH`, Gemini API / Vertex AI embeddings, FastAPI (Cloud Run).
 
 - Incremental embeddings over contract descriptions/objects stored in BigQuery
@@ -174,12 +174,17 @@ More datasets are added only when they answer a new user question (see *Later*).
 | 2026-12-06 | 1 | Store initial-load checkpoints in **Cloud Storage** (`checkpoints/<source>.json`) instead of `offset.txt` or BigQuery DML | Persistent in ephemeral cloud containers, fast/near-free per-page updates, avoids BigQuery DML quotas |
 | 2026-12-06 | 1 | Narrowed Phase 1 to **one source (`contracts`) first**; deferred Procesos and Adiciones (`#29`–`#31`) to backlog | Validate the BigQuery ELT + dbt + RAG vertical slice faster while keeping ingestion config-driven for future sources |
 | 2026-12-06 | — | Updated `v1.0.0` product vision to **LupaCop**: natural-language search + dynamic charts powered by hybrid RAG + Text-to-SQL | Higher real-world usefulness for journalists, SMEs, and researchers querying SECOP II without knowing SQL |
+| 2026-12-06 | 1 | Renamed repository from `secop2hub` to `lupacop` | Align repository name and URLs with the LupaCop product identity |
+| 2026-12-06 | 1 | Switched from per-phase git tags to product-milestone tags (next tag at the natural-language search MVP instead of tagging `v0.3.0` after Phase 1) | Internal engineering phases are tracked with GitHub Milestones; tags/releases should mark usable product milestones |
 
 ## 8. Changelog
 
 ### [Unreleased]
-- Roadmap updated to Google Cloud (BigQuery + GCS) ELT, `dbt-bigquery`, single-source vertical slice (`contracts`) in Phase 1, and hybrid RAG + Text-to-SQL + charts (`LupaCop`) as the `v1.0.0` product vision.
-- Phase 1 raw layer implemented on BigQuery + GCS (`#22`–`#25`) and validated with a bounded backfill + incremental run (`#26`, metrics recorded in `docs/backfill_metrics.md`).
+- **Phase 1 completed** (BigQuery + GCS raw ELT layer):
+  - Roadmap updated to Google Cloud (BigQuery + GCS) ELT, `dbt-bigquery`, single-source vertical slice (`contracts`) in Phase 1, and hybrid RAG + Text-to-SQL + charts (`LupaCop`) as the `v1.0.0` product vision.
+  - BigQuery `raw` dataset (`raw.contracts` append-only JSON + `raw.ingestion_runs` audit log), GCS checkpoints, BigQuery incremental watermarks, and page-by-page full-column ingestion implemented (`#22`–`#25`).
+  - Validated bounded backfill and incremental run with metrics recorded in `docs/backfill_metrics.md` (`#26`) and updated architecture/data dictionary docs (`#27`).
+  - Repository renamed to `lupacop`; versioning updated to tag product milestones rather than every internal phase.
 
 ### [0.1.1] — pipeline fixes
 - API errors fail the run (non-zero exit) instead of ending it as if there were no more data (#10).
