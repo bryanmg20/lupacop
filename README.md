@@ -1,8 +1,8 @@
-# SECOP II Hub — Evolving into LupaCop (ELT + AI Search & Analytics)
+# LupaCop — SECOP II ELT + AI Search & Analytics
 
 <p align="center">
 
-[![CI](https://github.com/bryanmg20/secop2hub/actions/workflows/ci.yml/badge.svg)](https://github.com/bryanmg20/secop2hub/actions/workflows/ci.yml)
+[![CI](https://github.com/bryanmg20/lupacop/actions/workflows/ci.yml/badge.svg)](https://github.com/bryanmg20/lupacop/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![BigQuery](https://img.shields.io/badge/Google_BigQuery-ELT-4285F4?logo=googlebigquery&logoColor=white)
 ![Cloud Storage](https://img.shields.io/badge/Cloud_Storage-Checkpoints-4285F4?logo=googlecloudstorage&logoColor=white)
@@ -32,7 +32,8 @@ SECOP II API(s) → Python Extract → GCS (checkpoints) + BigQuery raw (append-
 
 **Where we are now:**
 - **Phase 0 (Done — `v0.1.1`):** CI (`ruff` + `pytest`), pre-commit hooks, branch protection, pinned dependencies, and bug fixes (`#10`, `#11`).
-- **Phase 1 (In progress — `v0.3.0`):** BigQuery `raw` dataset + append-only `raw.contracts` (`#22`), `raw.ingestion_runs` audit log (`#23`), GCS checkpoints + BigQuery incremental watermarks (`#24`), page-by-page full-column ingestion (`#25`), and validated bounded backfill (`#26`, see [docs/backfill_metrics.md](docs/backfill_metrics.md)).
+- **Phase 1 (Done):** BigQuery `raw` dataset + append-only `raw.contracts` (`#22`), `raw.ingestion_runs` audit log (`#23`), GCS checkpoints + BigQuery incremental watermarks (`#24`), page-by-page full-column ingestion (`#25`), validated bounded backfill (`#26`), and updated documentation (`#27`).
+  - **Measured `raw.contracts` slice:** `25,100` rows (`0` duplicates), `47.25 MB` logical storage (~1.9 KB/contract), `2m 05s` for 25,000 rows (~200 rows/s), plus verified `incremental` run and `raw.ingestion_runs` audit trail (full details in [docs/backfill_metrics.md](docs/backfill_metrics.md)).
 - **Next up (Phase 2):** `dbt-bigquery` (`clean` → `gold` models, deduplication, data quality tests) and retiring legacy PostgreSQL code.
 
 ---
@@ -42,8 +43,8 @@ SECOP II API(s) → Python Extract → GCS (checkpoints) + BigQuery raw (append-
 ### 1. Clone and set up the virtual environment (`uv`)
 
 ```bash
-git clone https://github.com/bryanmg20/secop2hub.git
-cd secop2hub
+git clone https://github.com/bryanmg20/lupacop.git
+cd lupacop
 
 uv venv --python 3.12
 source .venv/bin/activate
