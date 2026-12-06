@@ -1,149 +1,124 @@
-# SECOP II ETL Pipeline
+# SECOP II Hub — Evolving into LupaCop (ELT + AI Search & Analytics)
 
 <p align="center">
 
-[![CI](https://github.com/bryanmg20/secop2-etl-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/bryanmg20/secop2-etl-pipeline/actions/workflows/ci.yml)
+[![CI](https://github.com/bryanmg20/secop2hub/actions/workflows/ci.yml/badge.svg)](https://github.com/bryanmg20/secop2hub/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-4169E1?logo=postgresql&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)
-![DigitalOcean](https://img.shields.io/badge/DigitalOcean-Droplet-0080FF?logo=digitalocean&logoColor=white)
-![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-Automated-2088FF?logo=githubactions&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.100+-009688?logo=fastapi&logoColor=white)
+![BigQuery](https://img.shields.io/badge/Google_BigQuery-ELT-4285F4?logo=googlebigquery&logoColor=white)
+![Cloud Storage](https://img.shields.io/badge/Cloud_Storage-Checkpoints-4285F4?logo=googlecloudstorage&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.165-009688?logo=fastapi&logoColor=white)
+![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-CI-2088FF?logo=githubactions&logoColor=white)
 
 </p>
 
-ETL pipeline that incrementally extracts Colombian public procurement contracts from **SECOP II**, transforms the data into a dimensional model, and loads it into a PostgreSQL data warehouse designed for analytical workloads.
+> **Under active development:** This repository is evolving from its initial PostgreSQL ETL (`v0.1.1`) into a cloud-native **Google Cloud ELT platform (BigQuery + Cloud Storage + dbt)** powering **LupaCop** — a natural-language search and analytics web app (hybrid RAG + safe Text-to-SQL + dynamic charts) over Colombia's **SECOP II** public procurement data. See the full plan in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ---
 
-## Overview
+## Vision & Current Progress
 
-SECOP II is Colombia's official public procurement platform and publishes millions of contract records through the Socrata Open Data API.
+SECOP II is Colombia's official public procurement platform, publishing millions of contract records through the Socrata Open Data API. Querying it today requires either navigating slow portals or writing SQL over massive CSV downloads.
 
-This project automates the complete ETL process by:
-
-- Extracting contract data incrementally from the SECOP II API.
-- Cleaning and validating raw records.
-- Transforming the data into a Star Schema.
-- Loading the processed data into PostgreSQL.
-- Running daily: a scheduled GitHub Actions workflow triggers the pipeline on a DigitalOcean Droplet.
-
----
-
-## FastApi Examples
-
-![Top providers](assets/api/top-providers.png)
-
-![Information of one provider](assets/api/id-provider.png)
-
----
-
-## Features
-
-- Incremental extraction strategy
-- Modular ETL architecture
-- Star Schema data model
-- PostgreSQL data warehouse
-- Dockerized deployment
-- Automated GitHub Actions workflow
-- Logging
-- Data quality validation
-
----
-
-## Getting Started
-
-Clone the repository:
-
-```bash
-git clone https://github.com/bryanmg20/secop2-etl-pipeline.git
-cd secop2-etl-pipeline
+**Target architecture (`v1.0.0` — LupaCop):**
+```
+SECOP II API(s) → Python Extract → GCS (checkpoints) + BigQuery raw (append-only JSON)
+                                                            ↓
+                                             dbt-bigquery (clean → gold)
+                                                            ↓
+                    FastAPI (Cloud Run): Hybrid RAG (VECTOR_SEARCH) + Safe Text-to-SQL
+                                                            ↓
+                              Web App: Natural-Language Search + Charts + SECOP II Sources
 ```
 
-Create a virtual environment (Python 3.12) and install the dependencies:
+**Where we are now:**
+- **Phase 0 (Done — `v0.1.1`):** CI (`ruff` + `pytest`), pre-commit hooks, branch protection, pinned dependencies, and bug fixes (`#10`, `#11`).
+- **Phase 1 (In progress — `v0.3.0`):** BigQuery `raw` dataset + append-only `raw.contracts` (`#22`), `raw.ingestion_runs` audit log (`#23`), GCS checkpoints + BigQuery incremental watermarks (`#24`), page-by-page full-column ingestion (`#25`), and validated bounded backfill (`#26`, see [docs/backfill_metrics.md](docs/backfill_metrics.md)).
+- **Next up (Phase 2):** `dbt-bigquery` (`clean` → `gold` models, deduplication, data quality tests) and retiring legacy PostgreSQL code.
+
+---
+
+## Getting Started (BigQuery + GCS Raw ELT)
+
+### 1. Clone and set up the virtual environment (`uv`)
 
 ```bash
-python3.12 -m venv .venv
+git clone https://github.com/bryanmg20/secop2hub.git
+cd secop2hub
+
+uv venv --python 3.12
 source .venv/bin/activate
-pip install -r requirements-dev.txt   # or requirements.txt for runtime only
+uv pip install -r requirements-dev.txt   # or requirements.txt for runtime only
 ```
 
-Create a `.env` file from the provided template:
+### 2. Configure environment variables and Google Cloud ADC
 
 ```bash
 cp .env.example .env
+# Edit .env with your GCP_PROJECT_ID, GCP_REGION, BQ_RAW_DATASET, GCS_BUCKET, and optional SOCRATA_APP_TOKEN
+
+gcloud auth login
+gcloud auth application-default login
+gcloud config set project <your-gcp-project-id>
 ```
 
-Update the environment variables with your own configuration (see the comments in `.env.example`).
+### 3. Run the Raw ELT Pipeline
 
-Start PostgreSQL:
+Start with a bounded test page (e.g., 100 contracts):
 
 ```bash
-docker compose up -d
+python -m src.raw.pipeline --source contracts --mode initial --page-size 100 --max-pages 1
 ```
 
-### Initial Load
-
-Run the pipeline in **initial mode** to populate an empty database with all available records.
+Resume or run larger batches (resumes automatically from `gs://<GCS_BUCKET>/checkpoints/contracts.json`):
 
 ```bash
-python main.py --mode initial
+python -m src.raw.pipeline --source contracts --mode initial --page-size 5000 --max-pages 5
 ```
 
-### Incremental Load
-
-After the initial load, run the pipeline in **incremental mode** to ingest only newly published records.
+Run incremental updates (computes watermarks once from `raw.contracts` with a 3-day lookback):
 
 ```bash
-python main.py --mode incremental
+python -m src.raw.pipeline --source contracts --mode incremental --page-size 5000
 ```
 
-### Running the Tests
-
-The transform tests for `entity` need a PostgreSQL database with the schema and a small seed:
+### 4. Lint, Format, and Tests
 
 ```bash
-psql -h localhost -U <user> -d <db> -f sql/schema.sql
-psql -h localhost -U <user> -d <db> -f tests/fixtures/seed.sql
 ruff check .
-pytest
+ruff format --check .
+pytest tests/test_extract.py tests/test_main.py tests/test_soql.py \
+       tests/test_bigquery_raw.py tests/test_ingestion_runs.py \
+       tests/test_raw_state.py tests/test_raw_pipeline.py
 ```
 
-The same steps run in CI on every pull request (`.github/workflows/ci.yml`).
-
-### Pre-commit Hooks
-
-Lint and format checks run automatically before each commit:
+Pre-commit hooks:
 
 ```bash
-pre-commit install          # once per clone
-pre-commit run --all-files  # optional: check the whole repo
-```
-
-### Running the API
-
-```bash
-uvicorn api.main:app --reload
+pre-commit install
 ```
 
 ---
 
 ## Documentation
 
-- [Roadmap](docs/ROADMAP.md)
-- [Architecture](docs/architecture.md)
-- [Data Dictionary](docs/data_dictionary.md)
-- [Data Quality Report](docs/data-quality.md)
-- [Data Modeling](assets/database_model.png)
+- [Roadmap](docs/ROADMAP.md) — Phases, technologies, risks, and decision log
+- [Architecture](docs/architecture.md) — BigQuery + GCS ELT flow, checkpoints, audit runs, and how to add sources
+- [Data Dictionary](docs/data_dictionary.md) — BigQuery `raw` layer tables (and legacy `secop2ce` reference)
+- [Backfill & Validation Metrics](docs/backfill_metrics.md) — Measured storage, throughput, and full-history cost projection
+- [Data Quality Report](docs/data-quality.md) — Data quality findings from SECOP II
 
-## API Documentation
+---
 
-The API is available through FastAPI and can be explored interactively at:
+## Legacy FastAPI & PostgreSQL ETL (`v0.1.x`)
 
-- `/docs` for Swagger UI
-- `/redoc` for ReDoc
+The original PostgreSQL Star Schema ETL (`main.py`, `database.py`, `src/transform/`, `src/load/`) and FastAPI endpoints (`api/`) remain in the repository until Phase 2 (`dbt-bigquery`) replaces them (and are permanently archived at tag `v0.1.1`).
 
-Endpoints:
+![Top providers](assets/api/top-providers.png)
+
+![Information of one provider](assets/api/id-provider.png)
+
+<details>
+<summary>Legacy FastAPI endpoints (v0.1.x)</summary>
 
 | Group | Endpoint | Description |
 |-------|----------|-------------|
@@ -159,10 +134,4 @@ Endpoints:
 | Actors | `GET /search/entity`, `GET /search/provider` | Search entities and providers |
 | Actors | `GET /entity/{id_entity}`, `GET /provider/{id_provider}` | Entity / provider profile |
 
-Example usage:
-
-```bash
-curl "http://localhost:8000/contracts/?limit=10&offset=0"
-curl "http://localhost:8000/contracts/filter?contract_type=Prestaci%C3%B3n%20de%20servicios&year=2024"
-curl "http://localhost:8000/health"
-```
+</details>

@@ -1,135 +1,98 @@
 # Architecture
 
-This document describes the architectural decisions behind the SECOP II ETL Pipeline and explains how data flows through the system.
+This document describes the architectural decisions behind **SECOP II Hub / LupaCop** and explains how data flows through the **Google Cloud (BigQuery + Cloud Storage) ELT** raw layer implemented in Phase 1.
 
 ---
 
-# General Flow
-
-The pipeline follows a modular ETL architecture where every stage has a single responsibility.
+## 1. General ELT Flow
 
 ```
-SECOP II API
-      │
-      ▼
-  Extract
-      │
-      ▼
- Transform
-      │
-      ▼
- Load
-      │
-      ▼
- PostgreSQL ──► FastAPI / Power BI
+SECOP II Socrata API
+        │  ($select=*,:id, $order=:id ASC, keyset pagination, retry backoff)
+        ▼
+  src/extract.py (extract_page)
+        │  5,000 rows per page
+        ▼
+  src/raw/loader.py (SHA-256 content_hash + NDJSON batch load)
+        │
+        ├──► BigQuery: raw.<source>          (append-only JSON payloads, partitioned by DATE(ingested_at))
+        ├──► BigQuery: raw.ingestion_runs    (audit log of every run: status, counts, error)
+        └──► Cloud Storage: checkpoints/<source>.json  (resumable :id cursor for initial loads)
+                                   │
+                                   ▼  (Phase 2 — upcoming)
+                      dbt-bigquery (clean → gold marts & tests)
+                                   │
+                                   ▼  (Phase 4–5 — upcoming)
+           FastAPI (Cloud Run): Hybrid RAG (VECTOR_SEARCH) + Safe Text-to-SQL → LupaCop Web
 ```
 
-The pipeline extracts public procurement contracts from the SECOP II Electronic Contracts API, transforms the raw data into a dimensional model, and loads it into a PostgreSQL database.
-
-The extraction process is performed in chunks of **5,000 rows**. Each chunk goes through the complete ETL cycle before the next one is requested from the API. This approach keeps memory consumption low while allowing the pipeline to process datasets containing millions of records.
-
-The project is organized using a layered architecture:
-
-- **Extract** is responsible only for retrieving data from the SECOP II API.
-- **Transform** cleans, validates and converts the raw data into a Star Schema.
-- **Load** inserts the transformed data into PostgreSQL.
-- **Database** handles persistence and conflict resolution.
-
-This separation makes every module independent, easier to maintain and easier to test.
+### Core Modules (`src/raw/`)
+- [`src/extract.py`](../src/extract.py): fetches one page at a time (`extract_page`) using `$select=*,:id`, keyset pagination on `:id ASC`, and exponential backoff (up to 3 retries on HTTP 408/429/5xx, timeouts, and connection errors).
+- [`src/raw/sources.py`](../src/raw/sources.py): source registry (`SourceConfig`) holding each dataset's env URL variable, business key (`record_id_col`), and watermark columns.
+- [`src/raw/bigquery.py`](../src/raw/bigquery.py): initializes BigQuery via Application Default Credentials (ADC) and idempotently creates the `raw` dataset and source-agnostic raw tables.
+- [`src/raw/runs.py`](../src/raw/runs.py): creates `raw.ingestion_runs` and provides `IngestionRunTracker`, a context manager that appends a single completed (`succeeded` or `failed`) audit row via a free batch JSON load job.
+- [`src/raw/state.py`](../src/raw/state.py): manages GCS initial-load checkpoints (`load_checkpoint`, `save_checkpoint`, `clear_checkpoint`) and computes BigQuery incremental watermarks (`get_incremental_watermarks`).
+- [`src/raw/loader.py`](../src/raw/loader.py): computes deterministic SHA-256 `content_hash`, builds append-only raw rows, and loads each page into BigQuery via `load_table_from_json` (free batch load, no streaming insert costs).
+- [`src/raw/pipeline.py`](../src/raw/pipeline.py): CLI and orchestrator wiring all components page-by-page.
 
 ---
 
-# Incremental Loading
+## 2. Ingestion Modes & State Management
 
-The pipeline supports two execution modes.
+### Initial Load (`--mode initial`)
+- Checks `gs://<GCS_BUCKET>/checkpoints/<source>.json` for a saved `last_row_id` (`:id`).
+- Pages through the API in chunks (`--page-size`, default 5,000), appending each page to `raw.<source>` in BigQuery.
+- **After** BigQuery confirms the page load, overwrites `checkpoints/<source>.json` in GCS with the latest `:id` and timestamp.
+- When the API returns an empty page (full history finished), clears the checkpoint blob.
+- Supports `--max-pages` for bounded test or phased backfills without clearing the checkpoint.
 
-## Initial Load
+**Why GCS for checkpoints instead of local files or BigQuery DML?**
+- Local files (`offset.txt`) are lost in ephemeral cloud containers (Cloud Run Jobs).
+- Per-page `UPDATE`/`MERGE` statements in BigQuery are slow and subject to DML quotas; overwriting a ~50-byte JSON object in GCS takes milliseconds and costs practically $0.
 
-The initial mode is intended to populate an empty database.
-
-Records are requested sequentially from the API using Socrata's special `:id` column until no more data is available.
-
-After every chunk is loaded, the last processed `:id` is saved to a local `offset.txt` checkpoint file. If the initial load is interrupted, running it again resumes from that checkpoint instead of starting over.
-
-## Incremental Load
-
-Once the database already contains data, the incremental mode downloads only contracts that were recently created or updated.
-
-The pipeline retrieves the most recent values of:
-
-- `id_last_update_date`
-- `id_signing_date`
-
-from the database and uses them to build the API query.
-
-Before querying the API, a **3-day lookback window** is applied to both dates. This allows the pipeline to capture late updates and prevents records from being missed due to delayed publication.
-
-These start dates are computed **once, at the start of the run**, and stay fixed while paging. Recomputing them after each chunk would move them forward as new rows are loaded and skip rows that come later in the `:id` order. If the `contract` table is empty, incremental mode stops with an error asking for an initial load first.
-
-The `$where` clause for both modes is built by `src/soql.py`, which escapes values as SoQL string literals.
-
-Pagination is performed using Socrata's internal `:id` field instead of `OFFSET`.
-
-This strategy, commonly known as **keyset pagination**, is recommended by Socrata for large datasets because it provides more stable performance when millions of records are involved.
+### Incremental Load (`--mode incremental`)
+- Queries `MAX(ultima_actualizacion)` and `MAX(fecha_de_firma)` **once at the start of the run** directly from `raw.<source>`'s `JSON` payload in BigQuery.
+- Applies a **3-day lookback window** (`src/soql.py`) to capture late-arriving updates.
+- Keeps the start dates fixed while paging through `:id ASC` so newly loaded rows cannot push the window forward and skip records.
 
 ---
 
-# Database Design
+## 3. Append-Only Raw & Idempotency
 
-The data warehouse follows a **Star Schema** composed of one fact table and multiple dimension tables.
-
-Dimension tables are loaded before the fact table to guarantee referential integrity.
-
-During loading, conflict resolution depends on the table.
-
-| Table | Conflict key | Strategy | Why |
-|-------|--------------|----------|-----|
-| `location` | `(department, city)` | `ON CONFLICT DO NOTHING` | A location never changes once created |
-| `dim_date` | `id_date` | `ON CONFLICT DO NOTHING` | A date never changes once created |
-| `entity` | `id_entity` | `ON CONFLICT DO UPDATE` | Keeps entity information synchronized with SECOP II |
-| `provider` | `id_provider` | `ON CONFLICT DO UPDATE` | Keeps provider information synchronized |
-| `contract` | `id_contract` | `ON CONFLICT DO UPDATE` | Contracts change state, values and dates over time |
-
-This strategy prevents duplicated records while ensuring frequently updated entities remain current.
+- **Append-only (`WRITE_APPEND`):** every page load appends rows with `ingested_at` and `run_id`. Batch loads are free in BigQuery and never trigger full-table scans on write.
+- **Change detection (`content_hash`):** deterministic SHA-256 over the canonical JSON payload (`sort_keys=True`).
+- **Safe retries & deduplication:** if a page is retried or re-fetched during the 3-day lookback, duplicate copies land harmlessly in `raw.<source>`. Downstream `dbt` models (Phase 2) resolve the latest state per business key (`record_id`) with:
+  ```sql
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY record_id ORDER BY ingested_at DESC) = 1
+  ```
 
 ---
 
-# Reliability
+## 4. How to Add a New SECOP II Source
 
-The pipeline includes several mechanisms to improve reliability.
+Adding another Socrata dataset (e.g., `processes` or `amendments`) requires **configuration only**, not new ingestion code:
 
-## Retry Strategy
-
-Requests that fail due to temporary API errors (408, 429, 500, 502, 503 and 504), timeouts or connection errors are automatically retried (up to 3 times) using **exponential backoff**.
-
-This reduces the likelihood of failures caused by rate limits or temporary service interruptions.
-
-## Database Transactions
-
-Every loading operation is executed inside a database transaction.
-
-If an unexpected error occurs while loading a chunk, the transaction is rolled back, preventing partial writes and preserving database consistency.
+1. Add the dataset URL env var to `.env` and `.env.example` (e.g., `API_SECOPII_PROCESSES`).
+2. Register a new `SourceConfig` entry in [`src/raw/sources.py`](../src/raw/sources.py) specifying `name`, `env_url_var`, `record_id_col`, `update_col`, and `signing_col`.
+3. Run:
+   ```bash
+   python -m src.raw.pipeline --source <new_source> --mode initial --page-size 5000 --max-pages 1
+   ```
+   The pipeline automatically creates `raw.<new_source>` with the shared schema, tracks runs in `raw.ingestion_runs`, and stores its checkpoint at `checkpoints/<new_source>.json`.
 
 ---
 
-# Scheduling and Deployment
+## 5. Trade-offs
 
-- **Database:** PostgreSQL 15 running on a DigitalOcean Droplet (`docker-compose.yml` runs the same version locally).
-- **Scheduling:** the GitHub Actions workflow `.github/workflows/incremental.yml` runs every day at 23:00 UTC (and on demand via `workflow_dispatch`). It connects to the Droplet over SSH and runs the incremental load script there.
-- **Secrets:** SSH credentials are stored as GitHub Actions secrets; database and API settings live in a `.env` file that is never committed.
+| Decision | Benefit | Trade-off |
+|----------|---------|-----------|
+| BigQuery `JSON` payload (all columns) | Never needs a full re-download when a new field or RAG text column is needed | Larger logical size (~1.9 KB/row) than a narrow typed table |
+| Append-only `raw` + dbt dedup | Free batch loads, full history preserved, safe retries | Deduplication is deferred to Phase 2 (`clean` layer) |
+| GCS JSON checkpoints | Persistent in cloud containers, instant, avoids BigQuery DML | Adds Cloud Storage alongside BigQuery |
+| Keyset pagination on `:id ASC` | Stable over millions of rows without skipping ties | Slices contain mixed years rather than strict chronological order |
 
 ---
 
-# Trade-offs
+## 6. Legacy Reference (`v0.1.x` PostgreSQL ETL)
 
-Like every engineering solution, the current architecture involves trade-offs.
-
-| Decision | Benefit | Limitation |
-|----------|---------|------------|
-| `ON CONFLICT DO UPDATE` | Keeps entity information synchronized | Corrupted source data could overwrite valid records. |
-| Chunk processing | Low memory consumption | Requires additional API requests. |
-| Incremental loading | Fast daily updates | Depends on checkpoint logic and update timestamps. |
-| GitHub Actions + SSH | Free and simple automation | No retries, backfills or task-level visibility; the job only triggers a script on the Droplet. |
-| `offset.txt` checkpoint | Simple resume for the initial load | Local file, lost if the machine changes. |
-
-At the moment, the pipeline assumes that SECOP II provides trustworthy and consistent data. Future versions may incorporate additional validation rules before updating existing records.
+Prior to Phase 1, the pipeline ran `SECOP II API → pandas transforms → PostgreSQL 15 Star Schema` on a DigitalOcean Droplet using local `offset.txt` checkpoints. That snapshot is preserved in git tag `v0.1.1` and will be removed once Phase 2 (`dbt-bigquery`) completes.
