@@ -1,8 +1,55 @@
 # Data Dictionary — SECOP II Data Warehouse
 
-Schema: `secop2ce`  
-Source: [datos.gov.co — SECOP II Contratos Electrónicos](https://www.datos.gov.co/resource/jbjy-vk9h)  
-Last updated: 2026-07-11
+Last updated: 2026-12-06
+
+---
+
+## Part 1: BigQuery Raw Layer (`raw` dataset — Phase 1, Active)
+
+Dataset: `<GCP_PROJECT_ID>.raw` (region: `us-central1`)  
+DDL reference: [`sql/bigquery_raw_schema.sql`](../sql/bigquery_raw_schema.sql)
+
+### Registered Sources (`src/raw/sources.py`)
+
+| Source | Socrata Dataset | Business Key (`record_id`) | Watermark Columns |
+|---|---|---|---|
+| `contracts` | [SECOP II Contratos Electrónicos (`jbjy-vk9h`)](https://www.datos.gov.co/resource/jbjy-vk9h) | `id_contrato` | `ultima_actualizacion`, `fecha_de_firma` |
+
+### Table: `raw.contracts` (source-agnostic layout)
+
+Append-only landing table storing every raw API row as JSON. Partitioned by `DATE(ingested_at)` and clustered by `record_id`.
+
+| Column | BigQuery Type | Mode | Description |
+|---|---|---|---|
+| `payload` | `JSON` | `REQUIRED` | Full raw row returned by the SECOP II API (`$select=*,:id`), including descriptive text fields |
+| `record_id` | `STRING` | `REQUIRED` | Source business key (`id_contrato` for contracts; falls back to `socrata_id` if absent) |
+| `socrata_id` | `STRING` | `REQUIRED` | Socrata system `:id` used for keyset pagination |
+| `content_hash` | `STRING` | `REQUIRED` | Deterministic SHA-256 hex digest of canonical `payload` JSON |
+| `ingested_at` | `TIMESTAMP` | `REQUIRED` | UTC timestamp when the row was downloaded |
+| `run_id` | `STRING` | `REQUIRED` | UUID referencing `raw.ingestion_runs.run_id` |
+
+### Table: `raw.ingestion_runs`
+
+Audit log with one row per pipeline execution. Partitioned by `DATE(started_at)` and clustered by `source, status`.
+
+| Column | BigQuery Type | Mode | Description |
+|---|---|---|---|
+| `run_id` | `STRING` | `REQUIRED` | Unique UUID for the pipeline run |
+| `source` | `STRING` | `REQUIRED` | Source name (e.g. `contracts`) |
+| `mode` | `STRING` | `REQUIRED` | Execution mode (`initial` or `incremental`) |
+| `started_at` | `TIMESTAMP` | `REQUIRED` | UTC timestamp when the run started |
+| `finished_at` | `TIMESTAMP` | `NULLABLE` | UTC timestamp when the run finished |
+| `status` | `STRING` | `REQUIRED` | Run outcome (`running`, `succeeded`, or `failed`) |
+| `error` | `STRING` | `NULLABLE` | Exception type and message when `status = 'failed'` |
+| `rows_fetched` | `INT64` | `REQUIRED` | Total rows downloaded from the source API |
+| `rows_loaded` | `INT64` | `REQUIRED` | Total rows appended to `raw.<source>` |
+
+---
+
+## Part 2: Legacy PostgreSQL Star Schema (`secop2ce` — v0.1.x Reference)
+
+Schema: `secop2ce` *(preserved as reference until Phase 2 `dbt-bigquery` models replace it)*  
+Source: [datos.gov.co — SECOP II Contratos Electrónicos](https://www.datos.gov.co/resource/jbjy-vk9h)
 
 ---
 
