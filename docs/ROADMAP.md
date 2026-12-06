@@ -1,4 +1,4 @@
-# Roadmap: SECOP II — from ETL to data platform
+# Roadmap: SECOP II — from ETL to AI-powered data platform
 
 > Living document. This is a **high-level plan**, not a fixed task list: the details of each phase are defined when it starts (as issues in the GitHub Project), and this document is updated when it ends (decision log + changelog).
 
@@ -6,57 +6,60 @@
 
 ## 1. Goal
 
-Take the project from the current ETL (**v0.1.0**) to a **v1.0.0**: a modern ELT pipeline with a visible end product (a website with dashboards and a public API), backing up on a resume the skills most requested for junior Data Engineer / Analytics Engineer roles.
+Take the project from the initial PostgreSQL ETL (**v0.1.0**) to a **v1.0.0** (working product name: **LupaCop**): a practical, cloud-native **ELT pipeline on Google Cloud (BigQuery + Cloud Storage + dbt)** powering a **natural-language search and analytics web app** (hybrid RAG + Text-to-SQL + dynamic charts) over Colombia's SECOP II public procurement data.
 
-**Rule:** few tools, well understood. One new tool per phase.
+**Rule:** few tools, well understood, practical scope. Validate a vertical slice with one dataset (`contracts`) before scaling to additional SECOP II sources.
 
 ## 2. Technologies
 
 | Technology | Status | Phase |
 |------------|--------|-------|
-| Python, pandas, SQL, PostgreSQL, Docker, FastAPI, pytest | Already in the project | All |
-| GitHub Actions | Already in the project (cron only) → extended to CI | 0 |
-| GitHub Projects, branch protection, ruff, pre-commit | New (workflow) | 0 |
+| Python 3.12, pandas, SQL, FastAPI, pytest, Docker | Already in the project | All |
+| GitHub Actions (CI), GitHub Projects, branch protection, ruff, pre-commit | Adopted | 0 |
 | CodeRabbit | Adopted (free OSS plan) | 0.2 |
-| Raw layer / ELT in PostgreSQL (`jsonb`) | New (concept) | 1 |
-| **dbt** | New | 2 |
-| **Airflow** | New | 3 |
-| **AWS S3 + Parquet** | New | 4 |
-| **PySpark** (basic) | New | 5 |
-| Website + dashboards (to be decided) | New | 6 |
+| **BigQuery + Cloud Storage (GCS)** — raw ELT layer & checkpoints | New | 1 |
+| **dbt (`dbt-bigquery`)** — staging → marts & data quality tests | New | 2 |
+| **Orchestration** (Airflow or Cloud Run Jobs + Scheduler) | New | 3 |
+| **Hybrid RAG & Text-to-SQL** (BigQuery `VECTOR_SEARCH` + Gemini + FastAPI) | New | 4 |
+| **Web frontend + dynamic charts** (Cloud Run + Vercel / Cloudflare Pages) | New | 5 |
+| **PySpark** (optional comparison / large-scale processing) | Optional / Later | Later |
 
 ## 3. Architecture
 
-**Today (v0.1.0)**
+**Initial state (v0.1.0 — archived in git history / tags)**
 ```
 SECOP II API → Extract → Transform (pandas) → Load → PostgreSQL → FastAPI / Power BI
 ```
 
-**Target (v1.0.0)**
+**Target (v1.0.0 — LupaCop)**
 ```
-                   ┌──────────────────────── Airflow ────────────────────────┐
-SECOP II APIs (×3) → S3 raw (Parquet) → Postgres raw → dbt (staging → marts) → FastAPI + Web / dashboards
-                     └→ PySpark (alternative transformation, compared against dbt)
+SECOP II API(s) → Extract (Python) → GCS (checkpoints / optional Parquet) → BigQuery raw
+                                                                                ↓
+                                                                   dbt-bigquery (clean → gold)
+                                                                                ↓
+                              FastAPI (Cloud Run): Hybrid RAG (VECTOR_SEARCH) + Safe Text-to-SQL
+                                                                                ↓
+                                                  Web App (NL Search + Charts + SECOP II Sources)
 
-CI: ruff + pytest + dbt build on every PR
+CI: ruff + pytest (+ dbt build from Phase 2) on every PR
 ```
 
-**Data sources:** three SECOP II datasets from datos.gov.co (Socrata), which follow a public purchase from start to end:
+**Data sources:** SECOP II datasets from datos.gov.co (Socrata). We start with **Contratos electrónicos** end-to-end and scale to the remaining two once the ELT + search vertical slice is validated:
 
-| Dataset | Role |
-|---------|------|
-| Contratos electrónicos | The contract: what was signed, with whom, for how much (source of the current pipeline) |
-| Procesos de contratación | Before the contract: the procurement process, its competition and duration |
-| Adiciones / modificaciones | After the contract: how contracts change and grow once signed |
+| Dataset | Role | Priority |
+|---------|------|----------|
+| Contratos electrónicos | The contract: what was signed, with whom, for how much, and contract object/description | **Phase 1–2 (first)** |
+| Procesos de contratación | Before the contract: the procurement process, competition, and duration | Deferred (multi-source expansion) |
+| Adiciones / modificaciones | After the contract: how contracts change and grow once signed | Deferred (multi-source expansion) |
 
-More datasets are added only when they answer a new question (see *Later*).
+More datasets are added only when they answer a new user question (see *Later*).
 
 ## 4. Principles
 
-1. **The repo always works.** The old flow stays alive until the new one produces the same results.
+1. **The repo always works.** Legacy PostgreSQL ETL is preserved in git tags (`v0.1.0`, `v0.1.1`) while the codebase moves to BigQuery ELT.
 2. **One phase = one milestone + PRs to `main` + one tag** (`v0.2.0`, `v0.3.0`, …, `v1.0.0`).
 3. **Everything reaches `main` through a PR** (branch protection is active). Code changes also need a green CI.
-4. **Don't break the API**: marts keep the current table/column names, or the API is migrated in the same PR.
+4. **Verifiable answers first:** every AI answer or chart must be grounded in exact BigQuery SQL results with traceable SECOP II contract/process links.
 5. **Every phase closes with evidence** in the README (screenshots, links, metrics) and with its "I should be able to explain" answered.
 
 ---
@@ -64,86 +67,79 @@ More datasets are added only when they answer a new question (see *Later*).
 ## 5. Phases
 
 ### Phase 0 — Housekeeping · `v0.2.0`
-**Technologies:** GitHub Projects, Milestones, GitHub Actions (CI), ruff, pre-commit, branch protection, CodeRabbit (optional).
+**Technologies:** GitHub Projects, Milestones, GitHub Actions (CI), ruff, pre-commit, branch protection, CodeRabbit.
 
 **0.1 — Organization** ✅
 - Tag `v0.1.0` + GitHub Release of the current state
 - Protect `main` (ruleset: PR required, no force push or deletion)
 - Add this roadmap and link it from the README
-- GitHub Project (board) + one milestone per phase + labels + Phase 0 issues
+- GitHub Project (board) + milestones + labels + Phase 0 issues
 - Review and complete the documentation
 
-**0.2 — Code (via PR)**
+**0.2 — Code (via PR)** ✅
 - CI on every PR: `ruff` + `pytest`
 - Add the CI job as a required check in the `main` ruleset
-- Fix bugs and tech debt (candidates: an API error ends the pipeline as if there were no more data; `$where` built with f-strings; unpinned dependencies), released as patch `v0.1.1`
-- Evaluate CodeRabbit (cost for public repos, real usefulness) and enable it only if worth it: adopted
+- Fix bugs and tech debt (`#10`, `#11`, `#12`), released as patch `v0.1.1`
+- Evaluate and adopt CodeRabbit (free OSS plan)
 
 **I should be able to explain:** my workflow (issue → branch → PR → CI → review → merge → tag).
 
-### Phase 1 — Raw layer (ETL → ELT) · `v0.3.0`
-**Technologies:** PostgreSQL (`jsonb`), ELT / bronze layer concepts.
+### Phase 1 — Raw layer in BigQuery + GCS (ETL → ELT) · `v0.3.0`
+**Technologies:** Google Cloud BigQuery, Cloud Storage (GCS), ELT / bronze layer concepts.
 
-- `raw` schema with the untransformed API data, **multi-source**: one ingestion code path for every dataset, configured per source
-- Raw is **append-only with hash dedup**: each new version of a record is a new row, unchanged rows are skipped
-- Raw stores **all columns** the API returns, as `jsonb`
-- Checkpoint, watermark and run history stored in the database per source (replacing `offset.txt` and the `MAX()` over the transformed table)
-- Sources: Contratos electrónicos, Procesos de contratación and Adiciones / modificaciones, each with a **full backfill** from the beginning
-- The pandas flow keeps running in parallel, **for contracts only**; the other two datasets are only landed in raw and get modelled in Phase 2
+- BigQuery `raw` dataset (`lupacop-data`, `us-central1`) with append-only `raw.contracts` storing **all columns** returned by the API (including descriptive text fields needed later for RAG)
+- Source-agnostic ingestion design so adding Procesos and Adiciones later requires configuration, not new ingestion code
+- `raw.ingestion_runs` in BigQuery tracking every run (`started_at`, `finished_at`, `status`, `rows_fetched`, `rows_loaded`, `error`)
+- **Cloud-persistent state:** initial-load `:id` checkpoint stored in **Cloud Storage** (`gs://<bucket>/checkpoints/<source>.json`, replacing `offset.txt` and avoiding per-page BigQuery DML); incremental watermarks computed once per run from `raw.contracts`
+- Single source first (**Contratos electrónicos**) with bounded validation slice followed by backfill; Procesos and Adiciones deferred to backlog (`#29`–`#31`)
 
-**I should be able to explain:** why store the raw data, what happens if the pipeline runs twice, and what it takes to add a new source.
+**I should be able to explain:** why store raw data in BigQuery, why GCS for checkpoints instead of local files or BigQuery DML, and what happens if the pipeline fails mid-run or runs twice.
 
-### Phase 2 — dbt · `v0.4.0`
-**Technologies:** dbt-core, dbt-postgres, dbt_utils, dbt docs (GitHub Pages).
+### Phase 2 — dbt (`dbt-bigquery`) · `v0.4.0`
+**Technologies:** `dbt-core`, `dbt-bigquery`, `dbt_utils`, dbt docs.
 
-- Staging → intermediate → marts models, migrating the logic from `src/transform/`
-- Model processes and amendments too, joined with contracts (process → contract → amendments)
-- dbt tests (including those in `quality_test.sql`) and `dbt build` in CI
-- Published documentation and lineage
-- The API runs on the marts; the pandas code is removed or moved to `legacy/`
+- Staging (`clean`) → marts (`gold`) models in BigQuery, migrating the cleaning and business rules from `src/transform/`
+- Deduplication from append-only `raw.contracts` to latest record version (`record_id` + `ingested_at`)
+- Analytical `gold` table(s) partitioned by date and clustered by entity/department (OBT first for `contracts`, evolving to star schema when multi-source joins are added)
+- dbt data quality tests (including rules from `sql/quality_test.sql`) and `dbt build` in CI
+- Remove or archive legacy pandas/PostgreSQL transform & load code
 
-**Decide when starting:** mart names (aliases to keep the current ones), surrogate keys, and how the three datasets join (check the keys match in practice).
-**I should be able to explain:** incremental models, why staging is separate from marts, what each test catches.
+**I should be able to explain:** incremental models, why staging is separate from marts, OBT vs. star schema trade-offs in BigQuery, and what each data quality test catches.
 
-### Phase 3 — Airflow · `v0.5.0`
-**Technologies:** Apache Airflow (Docker Compose).
+### Phase 3 — Orchestration & Automation · `v0.5.0`
+**Technologies:** Apache Airflow (or lightweight Cloud Run Jobs + Cloud Scheduler — decide when starting based on cost/complexity).
 
-- Daily DAG: extract → dbt → quality checks
-- Retries, alerts and backfills based on the data interval
+- Automated scheduled ELT runs (extract → BigQuery raw → dbt build → quality checks)
+- Retries, failure alerts, and safe backfills
+- Budget alerts and cost guardrails (`maximum_bytes_billed`) enforced from day 1
 
-**Decide when starting:** where it runs in production (the Droplet may not have enough RAM).
-**I should be able to explain:** what happens when a task fails, how to backfill without duplicates, and why Airflow instead of cron.
+**I should be able to explain:** what happens when a task fails, how to backfill without duplicates, and trade-offs between Airflow and serverless scheduling.
 
-### Phase 4 — AWS S3 + Parquet · `v0.6.0`
-**Technologies:** AWS S3, IAM, AWS Budgets, Parquet (pyarrow).
+### Phase 4 — Hybrid RAG + Text-to-SQL Backend · `v0.6.0`
+**Technologies:** BigQuery `VECTOR_SEARCH`, Gemini API / Vertex AI embeddings, FastAPI (Cloud Run).
 
-- Raw zone in S3, Parquet partitioned by ingestion date
-- S3 → Postgres raw inside the DAG
-- Budget alert from day 1; least-privilege IAM user
+- Incremental embeddings over contract descriptions/objects stored in BigQuery
+- Hybrid query router in FastAPI combining:
+  - Semantic search (`VECTOR_SEARCH` + metadata filters) for open-ended queries
+  - Controlled read-only Text-to-SQL (`maximum_bytes_billed`, row limits, read-only credentials) for aggregations, rankings, and time series
+- Structured responses returning narrative answer, verifiable SECOP II references, downloadable tabular data, and chart specifications
+- Evaluation set of 10–15 real procurement questions before scaling to additional APIs
 
-**I should be able to explain:** why Parquet instead of CSV, what partitioning is for, and how IAM permissions are restricted.
+**I should be able to explain:** why pure vector RAG fails on aggregations, how hybrid RAG + Text-to-SQL works, and how to prevent SQL cost spikes and hallucinations.
 
-### Phase 5 — Basic PySpark · `v0.7.0`
-**Technologies:** PySpark (local in Docker or Databricks Free Edition).
+### Phase 5 — Final Product (`LupaCop`) & Multi-Source Expansion · `v1.0.0`
+**Technologies:** Web frontend (Vercel / Cloudflare Pages), FastAPI on Cloud Run, custom domain (e.g. `lupacop.com`).
 
-- Notebook that reads the Parquet from S3 and rebuilds the fact table
-- Documented comparison of the results against dbt
-
-**I should be able to explain:** Spark vs. pandas, lazy evaluation, and when I would use Spark instead of dbt/Postgres.
-
-### Phase 6 — Final product · `v1.0.0`
-**Technologies:** to be decided when we get there. Candidates: Evidence.dev or Streamlit (dashboards as code), Metabase (self-hosted BI), or a custom frontend on top of FastAPI.
-
-- Public website with dashboards over the marts
-- Deployed and documented API
-- Final README with architecture, screenshots and trade-offs; resume line
+- Public natural-language search UI with one-click example prompts, interactive charts, CSV export, and links to SECOP II
+- Scale ELT and dbt marts to the additional SECOP II sources (`#29`–`#31`: Procesos de contratación and Adiciones / modificaciones) with a full star schema
+- Final README with architecture, live link, screenshots, cost/latency trade-offs, and metrics
 
 ---
 
 ### Later (after v1.0.0)
-Databricks / Delta Lake, Athena, Azure (ADLS, Data Factory), Terraform: only if a specific job posting asks for them.
-
-More SECOP II datasets (bids, invoices, guarantees, annual procurement plans) or SECOP I: only if they answer a new question.
+- **PySpark** comparison notebook over GCS Parquet (if needed for learning or larger workloads).
+- **Firestore** if user accounts, saved searches, or chat history are added to the web app.
+- Additional SECOP II datasets (bids, invoices, guarantees, annual procurement plans) or SECOP I when they answer a new user question.
 
 ---
 
@@ -151,12 +147,12 @@ More SECOP II datasets (bids, invoices, guarantees, annual procurement plans) or
 
 | ID | Risk | Mitigation |
 |----|------|------------|
-| R1 | Airflow needs several GB of RAM | Local for development; decide production in Phase 3 |
-| R2 | Breaking the API when the schema changes | Keep names with aliases; test endpoints in CI |
-| R3 | AWS costs | Budget alert, S3 only |
-| R4 | Dependency conflicts (dbt vs. Airflow) | Pinned versions; Airflow in its own container |
-| R5 | Three sources stored as append-only `jsonb` may not fit the Droplet's disk | Measure size after each backfill; move bulk raw storage to S3 in Phase 4 |
-| R6 | Full backfills take hours per dataset and can hit API rate limits | Resumable checkpoints, app token, backoff; one dataset at a time |
+| R1 | BigQuery query costs from AI-generated SQL | Enforce `maximum_bytes_billed`, partitioned/clustered tables, read-only role, and GCP \$1–\$5 budget alert |
+| R2 | LLM hallucinations on public procurement figures | Ground every number in BigQuery SQL output; always show source contract IDs/links and raw result tables |
+| R3 | Full backfills take hours and can hit Socrata API rate limits | Resumable GCS checkpoints, `SOCRATA_APP_TOKEN`, retry backoff; validate with a bounded slice first |
+| R4 | Duplicate totals when joining multiple SECOP II sources | Validate single-source OBT first; move to strict grain-separated star schema in dbt when adding processes & amendments |
+| R5 | Dependency conflicts between ingestion, dbt, and API | Isolated environments / `uv` + pinned dependencies |
+| R6 | Scope creep delaying a working product | Vertical slice with 1 API (`contracts`) through ELT + dbt + RAG before adding more datasets |
 
 ## 7. Decision log
 
@@ -171,15 +167,18 @@ More SECOP II datasets (bids, invoices, guarantees, annual procurement plans) or
 | 2026-12-01 | 0 | Python 3.12 and pandas pinned to 2.3.x (not 3.x) | pandas 3 changes defaults (string dtype, copy-on-write) and deprecates `inplace`; migrating is a separate task |
 | 2026-12-02 | 0 | Bug fixes ship as patch releases of the current version (`v0.1.1`), not with the phase's minor tag | Fixes to the existing pipeline aren't new features; release them as soon as they're merged |
 | 2026-12-02 | 0 | CodeRabbit kept (free OSS plan; reviews triggered with `@coderabbitai review` until the repo has 10 stars) | Tried on #20: one useful, low-noise finding at no cost |
-| 2026-12-02 | 1 | Raw is append-only with hash dedup, and stores all API columns as `jsonb` | Keeps each record's history without storing unchanged copies; no re-download when a later phase needs a new field |
-| 2026-12-02 | 1 | Three SECOP II datasets (contracts, processes, amendments), all landed in raw in Phase 1 with a full backfill; only contracts go through pandas | They cover a purchase from process to amendments; ELT means landing first and modelling later, and a multi-source raw layer is only proven with more than one source |
+| 2026-12-02 | 1 | Raw is append-only and stores all API columns | Keeps each record's history without re-downloading when a later phase needs a new field |
 | 2026-12-02 | 1 | dbt stays in Phase 2 instead of joining Phase 1 | dbt needs a stable raw source first; one new tool per phase; smaller PRs |
 | 2026-12-02 | 0 | Went to Phase 1 before tagging `v0.2.0` | Phase 0's code is already released as `v0.1.1`; the tag can go out with the next release |
+| 2026-12-06 | 1 | Migrated target warehouse from PostgreSQL/Droplet + AWS S3 to **Google Cloud (BigQuery + Cloud Storage)** (`lupacop-data`, `us-central1`) | Serverless Always Free tier (10 GB storage, 1 TB queries/mo), no Droplet disk limits, native `VECTOR_SEARCH` for hybrid RAG |
+| 2026-12-06 | 1 | Store initial-load checkpoints in **Cloud Storage** (`checkpoints/<source>.json`) instead of `offset.txt` or BigQuery DML | Persistent in ephemeral cloud containers, fast/near-free per-page updates, avoids BigQuery DML quotas |
+| 2026-12-06 | 1 | Narrowed Phase 1 to **one source (`contracts`) first**; deferred Procesos and Adiciones (`#29`–`#31`) to backlog | Validate the BigQuery ELT + dbt + RAG vertical slice faster while keeping ingestion config-driven for future sources |
+| 2026-12-06 | — | Updated `v1.0.0` product vision to **LupaCop**: natural-language search + dynamic charts powered by hybrid RAG + Text-to-SQL | Higher real-world usefulness for journalists, SMEs, and researchers querying SECOP II without knowing SQL |
 
 ## 8. Changelog
 
 ### [Unreleased]
-- Roadmap: Phase 1 now lands three SECOP II datasets in a multi-source raw layer.
+- Roadmap updated to Google Cloud (BigQuery + GCS) ELT, `dbt-bigquery`, single-source vertical slice (`contracts`) in Phase 1, and hybrid RAG + Text-to-SQL + charts (`LupaCop`) as the `v1.0.0` product vision.
 
 ### [0.1.1] — pipeline fixes
 - API errors fail the run (non-zero exit) instead of ending it as if there were no more data (#10).
