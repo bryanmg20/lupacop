@@ -7,11 +7,38 @@ models:
       Materialized as an incremental merge table partitioned monthly by signing_date and clustered
       by department, entity_name, and provider_document for low-cost BI, Text-to-SQL, and Phase 4
       RAG vector search. Excludes sensitive banking/personal fields retained only in clean.
+    data_tests:
+      - dbt_utils.expression_is_true:
+          name: warn_gold_contracts_non_negative_contract_value
+          arguments:
+            expression: "contract_value >= 0"
+          config:
+            severity: warn
+      - dbt_utils.expression_is_true:
+          name: warn_gold_contracts_non_negative_paid_value
+          arguments:
+            expression: "paid_value >= 0"
+          config:
+            where: "paid_value is not null"
+            severity: warn
+      - dbt_utils.expression_is_true:
+          name: warn_gold_contracts_non_negative_pending_payment_value
+          arguments:
+            expression: "pending_payment_value >= 0"
+          config:
+            where: "pending_payment_value is not null"
+            severity: warn
     columns:
       - name: record_id
         description: "Primary key and incremental merge key (SECOP II id_contrato)."
+        data_tests:
+          - unique
+          - not_null
       - name: contract_id
         description: "Cleaned SECOP II contract identifier."
+        data_tests:
+          - unique
+          - not_null
       - name: process_id
         description: "SECOP II procurement process identifier."
       - name: contract_reference
@@ -22,6 +49,8 @@ models:
         description: "Canonical public SECOP II URL for source traceability."
       - name: entity_id
         description: "SECOP II public entity code."
+        data_tests:
+          - not_null
       - name: entity_nit
         description: "Public entity NIT."
       - name: entity_name
@@ -40,6 +69,8 @@ models:
         description: "Normalized uppercase city/municipality name."
       - name: provider_id
         description: "SECOP II awarded supplier code."
+        data_tests:
+          - not_null
       - name: provider_document
         description: "Awarded supplier NIT or ID document (clustering column)."
       - name: provider_document_type
@@ -52,6 +83,22 @@ models:
         description: "True if the supplier is a consortium or temporary union."
       - name: contract_state
         description: "Normalized uppercase contract status."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values:
+                  - "CERRADO"
+                  - "EN EJECUCION"
+                  - "MODIFICADO"
+                  - "TERMINADO"
+                  - "APROBADO"
+                  - "CEDIDO"
+                  - "SUSPENDIDO"
+                  - "PRORROGADO"
+                  - "ENVIADO PROVEEDOR"
+                  - "EN APROBACION"
+              config:
+                severity: warn
       - name: contract_type
         description: "Normalized uppercase contract type."
       - name: contracting_modality
@@ -70,6 +117,8 @@ models:
         description: "Procurement process description in original Spanish casing for RAG."
       - name: signing_date
         description: "Contract signing date (monthly BigQuery partition column)."
+        data_tests:
+          - not_null
       - name: start_date
         description: "Contract execution start date."
       - name: end_date
@@ -82,6 +131,8 @@ models:
         description: "Liquidation end date."
       - name: contract_value
         description: "Total contract value in COP."
+        data_tests:
+          - not_null
       - name: paid_value
         description: "Total amount paid in COP."
       - name: advance_payment_value
