@@ -4,8 +4,8 @@ from typing import Any
 
 from google.cloud import bigquery
 
+from src.bq_client import get_bq_client
 from src.logger import get_logger
-from src.raw.bigquery import get_bq_client
 from src.search.sql_guard import validate_and_sanitize_sql
 
 logger = get_logger(__name__)
