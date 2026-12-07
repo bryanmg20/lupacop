@@ -9,3 +9,5 @@ dbt-bigquery==1.12.5
 fastembed==0.9.1
 sqlglot==30.38.0
 PyYAML==6.0.4
+google-genai==2.34.0
+pydantic==2.14.4
