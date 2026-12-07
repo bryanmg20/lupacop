@@ -1,0 +1,11 @@
+# Lightweight Cloud Run runtime dependencies for the LupaCop FastAPI backend.
+# Excludes dbt, pandas, GCS ingestion, and dev/test tooling.
+fastapi==0.165.0
+uvicorn==0.55.0
+pydantic==2.14.4
+python-dotenv==1.2.4
+google-cloud-bigquery==3.47.1
+google-genai==2.34.0
+fastembed==0.9.1
+sqlglot==30.38.0
+PyYAML==6.0.4

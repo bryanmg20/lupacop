@@ -5,10 +5,10 @@ from typing import Any
 from fastembed import TextEmbedding
 from google.cloud import bigquery
 
+from src.bq_client import get_bq_client
 from src.embeddings.bigquery import DEFAULT_EMBEDDINGS_TABLE, DEFAULT_GOLD_DATASET
 from src.embeddings.model import embed_query
 from src.logger import get_logger
-from src.raw.bigquery import get_bq_client
 
 logger = get_logger(__name__)
 
