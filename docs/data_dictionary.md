@@ -1,35 +1,30 @@
-# Data Dictionary — SECOP II Data Warehouse
+# Data Dictionary — LupaCop BigQuery Warehouse
 
-Last updated: 2026-12-06
+Last updated: 2026-12-07  
+Project: `lupacop-data` (region: `us-central1`)  
+Source: [datos.gov.co — SECOP II Contratos Electrónicos (`jbjy-vk9h`)](https://www.datos.gov.co/resource/jbjy-vk9h)
+
+> Column-level documentation is also maintained as code in [`dbt/models/staging/schema.yml`](../dbt/models/staging/schema.yml) and [`dbt/models/marts/schema.yml`](../dbt/models/marts/schema.yml) and browsable via `dbt docs generate && dbt docs serve`.
 
 ---
 
-## Part 1: BigQuery Raw Layer (`raw` dataset — Phase 1, Active)
+## Part 1: Raw Layer (`raw` dataset — Phase 1)
 
-Dataset: `<GCP_PROJECT_ID>.raw` (region: `us-central1`)  
 DDL reference: [`sql/bigquery_raw_schema.sql`](../sql/bigquery_raw_schema.sql)
 
-### Registered Sources (`src/raw/sources.py`)
-
-| Source | Socrata Dataset | Business Key (`record_id`) | Watermark Columns |
-|---|---|---|---|
-| `contracts` | [SECOP II Contratos Electrónicos (`jbjy-vk9h`)](https://www.datos.gov.co/resource/jbjy-vk9h) | `id_contrato` | `ultima_actualizacion`, `fecha_de_firma` |
-
-### Table: `raw.contracts` (source-agnostic layout)
-
-Append-only landing table storing every raw API row as JSON. Partitioned by `DATE(ingested_at)` and clustered by `record_id`.
+### Table: `raw.contracts`
+Append-only landing table storing every raw API row as JSON (`276,100` rows, `519.68 MiB` in current validated slice). Partitioned by `DATE(ingested_at)` and clustered by `record_id`.
 
 | Column | BigQuery Type | Mode | Description |
 |---|---|---|---|
-| `payload` | `JSON` | `REQUIRED` | Full raw row returned by the SECOP II API (`$select=*,:id`), including descriptive text fields |
-| `record_id` | `STRING` | `REQUIRED` | Source business key (`id_contrato` for contracts; falls back to `socrata_id` if absent) |
+| `payload` | `JSON` | `REQUIRED` | Full raw row returned by the SECOP II API (`$select=*,:id`, 96 keys) |
+| `record_id` | `STRING` | `REQUIRED` | Source business key (`id_contrato`; falls back to `socrata_id` if absent) |
 | `socrata_id` | `STRING` | `REQUIRED` | Socrata system `:id` used for keyset pagination |
 | `content_hash` | `STRING` | `REQUIRED` | Deterministic SHA-256 hex digest of canonical `payload` JSON |
 | `ingested_at` | `TIMESTAMP` | `REQUIRED` | UTC timestamp when the row was downloaded |
 | `run_id` | `STRING` | `REQUIRED` | UUID referencing `raw.ingestion_runs.run_id` |
 
 ### Table: `raw.ingestion_runs`
-
 Audit log with one row per pipeline execution. Partitioned by `DATE(started_at)` and clustered by `source, status`.
 
 | Column | BigQuery Type | Mode | Description |
@@ -46,167 +41,44 @@ Audit log with one row per pipeline execution. Partitioned by `DATE(started_at)`
 
 ---
 
-## Part 2: Legacy PostgreSQL Star Schema (`secop2ce` — v0.1.x Reference)
+## Part 2: Staging Layer (`clean` dataset — Phase 2)
 
-Schema: `secop2ce` *(preserved as reference until Phase 2 `dbt-bigquery` models replace it)*  
-Source: [datos.gov.co — SECOP II Contratos Electrónicos](https://www.datos.gov.co/resource/jbjy-vk9h)
+### View: `clean.stg_contracts`
+Materialized as a BigQuery `VIEW` (`0 MiB` extra storage, `275,100` deduplicated rows, `99` columns) built by [`dbt/models/staging/stg_contracts.sql`](../dbt/models/staging/stg_contracts.sql).
 
----
-
-## Table: `location`
-
-Geographic reference table. Contains unique combinations of department and city found across all contracts.
-
-| Column | Type | Nullable | Description |
-|---|---|---|---|
-| `id_location` | SERIAL | NOT NULL | Surrogate primary key, auto-generated |
-| `department` | VARCHAR(100) | NOT NULL | Colombian department name (uppercase, no accents) |
-| `city` | VARCHAR(100) | NOT NULL | Municipality or city name (uppercase, no accents) |
-
-**Notes:**
-- Combination of `department` + `city` is unique (UNIQUE constraint)
-- Values normalized to uppercase and stripped of accents during transformation
+- **Deduplication:** `QUALIFY ROW_NUMBER() OVER (PARTITION BY record_id ORDER BY ingested_at DESC, socrata_id DESC) = 1`.
+- **Standardized cleaning macros ([`dbt/macros/cleaning.sql`](../dbt/macros/cleaning.sql)):**
+  - **11 `DATE` columns:** `signing_date`, `start_date`, `end_date`, `last_update_date`, `liquidation_start_date`, `liquidation_end_date`, `extension_notification_date`, `post_consumer_start_date`, `post_consumer_end_date`, `reversion_start_date`, `reversion_end_date`.
+  - **16 `NUMERIC` + 1 `INT64` columns:** 8 contract monetary values (`contract_value`, `paid_value`, `advance_payment_value`, `pending_payment_value`, `invoiced_value`, `amortized_value`, `pending_amortization_value`, `pending_execution_value`), 8 funding/budget columns (`pgn_budget_value`, `sgp_budget_value`, `sgr_budget_value`, `own_resources_value`, `local_own_resources_value`, `credit_resources_value`, `cdp_balance_value`, `validity_balance_value`), and `additional_days`.
+  - **17 `BOOL` columns:** handles `Si`/`Sí` → `TRUE`, `No` → `FALSE`, `Centralizada`/`Descentralizada` → `TRUE`/`FALSE`, and `No definido` → `NULL`.
+  - **Categoricals, IDs & RAG text:** uppercase accent-stripped categoricals/names for consistent `GROUP BY`; trimmed IDs with stray punctuation/non-breaking spaces removed; sentinel strings (`No definido`, `Sin Descripcion`, `UNSPECIFIED`) mapped to `NULL`; **original Spanish accents and casing preserved** on `contract_object` and `process_description`.
+  - **Full column list:** documented in [`dbt/models/staging/schema.yml`](../dbt/models/staging/schema.yml).
 
 ---
 
-## Table: `entity`
+## Part 3: Analytical Mart (`gold` dataset — Phase 2)
 
-Public entities that issue contracts through SECOP II.
+### Table: `gold.contracts` (OBT)
+Materialized as an **incremental `MERGE` table** keyed on `record_id` (`275,100` rows, `486.70 MiB`, `66` columns) built by [`dbt/models/marts/contracts.sql`](../dbt/models/marts/contracts.sql).
 
-| Column | Type | Nullable | Description |
-|---|---|---|---|
-| `id_entity` | BIGINT | NOT NULL | Primary key. Natural key taken from `codigo_entidad` in source |
-| `nit_entity` | BIGINT | NOT NULL | Legal tax identification number (NIT) of the entity |
-| `id_location` | INTEGER | NULL | Foreign key to `location` |
-| `name_entity` | VARCHAR(200) | NOT NULL | Official name of the entity (uppercase, no accents) |
-| `order_entity` | VARCHAR(100) | NULL | Administrative order (e.g. NACIONAL, TERRITORIAL) |
-| `sector_entity` | VARCHAR(100) | NULL | Sector the entity belongs to (e.g. SALUD, EDUCACION) |
-| `branch_entity` | VARCHAR(100) | NULL | Branch of government (e.g. EJECUTIVO, JUDICIAL) |
-| `centralized_entity` | BOOLEAN | NULL | Whether the entity is centralized |
+- **Partitioning:** `signing_date` (`MONTH`)
+- **Clustering:** `department`, `entity_name`, `provider_document`
+- **Excluded from `gold`:** sensitive banking/personal fields retained only in `clean` (`bank_account_number`, `bank_name`, `bank_account_type`, `legal_rep_address`, `legal_rep_id`, official document IDs) and sparse/redundant flags.
 
-**Notes:**
-- The same NIT can correspond to multiple entities (e.g. national institutions with regional offices like SENA)
-- `id_entity` is derived from `codigo_entidad` in SECOP II
-- `codigo_entidad` was found to be shared across different entities in some cases, likely due to data capture errors in SECOP II
+#### Key Column Groups in `gold.contracts`
 
----
-
-## Table: `provider`
-
-Natural persons or legal entities that receive public contracts.
-
-| Column | Type | Nullable | Description |
-|---|---|---|---|
-| `id_provider` | BIGINT | NOT NULL | Primary key. Natural key taken from `codigo_proveedor` in source |
-| `type_of_provider` | VARCHAR(100) | NULL | Document type (e.g. NIT, Cédula de Ciudadanía) |
-| `provider_document` | VARCHAR(100) | NULL | Document number of the provider |
-| `name_provider` | VARCHAR(200) | NULL | Full name of the provider |
-| `is_pyme` | BOOLEAN | NULL | Whether the provider is classified as a SME (PYME) |
-| `is_group` | BOOLEAN | NULL | Whether the provider is a consortium or temporary union |
-
-**Notes:**
-- `is_pyme` and `is_group` were converted from "Si"/"No" text values to boolean
+| Group | Columns |
+|---|---|
+| **Keys & Links** | `record_id`, `contract_id`, `process_id`, `contract_reference`, `main_category_code`, `process_url` |
+| **Entity & Geography** | `entity_id`, `entity_nit`, `entity_name`, `entity_order`, `entity_branch`, `entity_sector`, `is_centralized_entity`, `department`, `city` |
+| **Provider** | `provider_id`, `provider_document`, `provider_document_type`, `provider_name`, `is_pyme`, `is_group` |
+| **Classification & RAG Text** | `contract_state`, `contract_type`, `contracting_modality`, `modality_justification`, `resource_origin`, `expense_destination`, `contract_duration_raw`, `contract_object`, `process_description` |
+| **Lifecycle Dates** | `signing_date`, `start_date`, `end_date`, `last_update_date`, `liquidation_start_date`, `liquidation_end_date` |
+| **Monetary & Funding (COP)** | `contract_value`, `paid_value`, `advance_payment_value`, `pending_payment_value`, `invoiced_value`, `amortized_value`, `pending_amortization_value`, `pending_execution_value`, `additional_days`, `pgn_budget_value`, `sgp_budget_value`, `sgr_budget_value`, `own_resources_value`, `local_own_resources_value`, `credit_resources_value` |
+| **Analytical Flags** | `can_be_extended`, `allows_advance_payment`, `has_liquidation`, `has_environmental_obligation`, `has_post_consumer_obligations`, `has_reversion`, `is_post_conflict`, `uses_standard_documents` |
+| **Derived Columns** | `signing_year` (`INT64`), `signing_month` (`DATE`), `contract_duration_days` (`INT64`, `NULL` if `end_date < start_date`), `payment_progress_pct` (`NUMERIC`, `NULL` if `contract_value <= 0`), `search_text` (`STRING`, clean unified text for Phase 4 embeddings) |
+| **Audit Metadata** | `ingested_at` (`TIMESTAMP`, incremental watermark), `run_id` (`STRING`) |
 
 ---
 
-## Table: `dim_date`
-
-Date dimension. Contains one row per unique date referenced across all contract date fields.
-
-| Column | Type | Nullable | Description |
-|---|---|---|---|
-| `id_date` | INTEGER | NOT NULL | Primary key in YYYYMMDD format (e.g. 20240115) |
-| `date` | DATE | NOT NULL | Full date value |
-| `year` | INTEGER | NOT NULL | Calendar year |
-| `month` | INTEGER | NOT NULL | Month number (1–12) |
-| `month_name` | VARCHAR(20) | NOT NULL | Month name in English (e.g. January) |
-| `quarter` | INTEGER | NOT NULL | Quarter (1–4) |
-| `week` | INTEGER | NOT NULL | ISO week number (1–53) |
-| `day` | INTEGER | NOT NULL | Day of month (1–31) |
-| `day_of_week` | INTEGER | NOT NULL | Day of week (0=Monday, 6=Sunday) |
-| `day_name` | VARCHAR(20) | NOT NULL | Day name in English (e.g. Monday) |
-| `is_weekend` | BOOLEAN | NOT NULL | True if Saturday or Sunday |
-
-**Notes:**
-
-- `id_date` uses YYYYMMDD integer format for readability and efficient joining
-
----
-
-## Table: `contract`
-
-Fact table. Central table of the star schema. Contains one row per unique electronic contract registered in SECOP II.
-
-### Identifiers
-
-| Column | Type | Nullable | Description |
-|---|---|---|---|
-| `id_contract` | VARCHAR(100) | NOT NULL | Primary key. Original contract ID from SECOP II (e.g. CO1.PCCNTR.5717120) |
-| `id_entity` | BIGINT | NULL | Foreign key to `entity` |
-| `id_provider` | BIGINT | NULL | Foreign key to `provider` |
-
-### Date Foreign Keys
-
-| Column | Type | Nullable | Description |
-|---|---|---|---|
-| `id_contract_start_date` | INTEGER | NULL | FK to `dim_date`. Date the contract execution began |
-| `id_contract_end_date` | INTEGER | NULL | FK to `dim_date`. Date the contract execution was expected to end |
-| `id_signing_date` | INTEGER | NULL | FK to `dim_date`. Date the contract was formally signed |
-| `id_liquidation_start_date` | INTEGER | NULL | FK to `dim_date`. Date the liquidation process started |
-| `id_liquidation_end_date` | INTEGER | NULL | FK to `dim_date`. Date the liquidation process ended |
-| `id_last_update_date` | INTEGER | NULL | FK to `dim_date`. Date the record was last updated in SECOP II |
-
-
-### Contract Information
-
-| Column | Type | Nullable | Description |
-|---|---|---|---|
-| `contract_state` | VARCHAR(100) | NULL | Current state (e.g. En ejecución, Liquidado, Terminado) |
-| `contract_type` | VARCHAR(100) | NULL | Type of contract (e.g. Prestación de servicios, Obra) |
-| `method_of_contracting` | VARCHAR(100) | NULL | Contracting modality (e.g. Contratación directa, Licitación pública) |
-| `source_of_resources` | VARCHAR(200) | NULL | Origin of funding |
-| `destination_of_expense` | VARCHAR(200) | NULL | Budget destination category |
-
-### Monetary Values
-
-| Column | Type | Nullable | Description |
-|---|---|---|---|
-| `contract_value` | NUMERIC(30,2) | NULL | Total value of the contract in Colombian pesos (COP) |
-| `paid_value` | NUMERIC(30,2) | NULL | Amount paid to date |
-| `advance_payment_value` | NUMERIC(30,2) | NULL | Advance payment amount |
-| `pending_payment_value` | NUMERIC(30,2) | NULL | Amount pending payment |
-| `invoiced_value` | NUMERIC(30,2) | NULL | Amount invoiced by the provider |
-| `amortized_value` | NUMERIC(30,2) | NULL | Amortized advance payment amount |
-| `pending_amortization_value` | NUMERIC(30,2) | NULL | Advance payment pending amortization |
-| `pending_execution_value` | NUMERIC(30,2) | NULL | Contract value pending execution |
-
-**Monetary notes:**
-- All values are in Colombian pesos (COP)
-- Some contracts have `contract_value = 0`, possibly corresponding to cooperation agreements or non-monetary contracts
-- No negative values were found
-
-### Duration
-
-| Column | Type | Nullable | Description |
-|---|---|---|---|
-| `additional_days` | INTEGER | NULL | Days added to the original contract duration through modifications |
-| `contract_can_be_extended` | BOOLEAN | NULL | Whether the contract allows extension |
-
-**Duration notes:**
-- Total contract duration should not be calculated solely from `id_contract_start_date` and `id_contract_end_date` without accounting for `additional_days`, as modifications may have extended the original term
-
-### Boolean Flags
-
-| Column | Type | Nullable | Description |
-|---|---|---|---|
-| `liquidation` | BOOLEAN | NULL | Whether the contract has been liquidated |
-| `environmental_obligation` | BOOLEAN | NULL | Whether the contract has environmental obligations |
-| `is_post_conflict` | BOOLEAN | NULL | Whether the contract is associated with Colombia's peace agreement |
-| `allows_advance_payment` | BOOLEAN | NULL | Whether advance payment is enabled |
-| `post_consumer_obligations` | BOOLEAN | NULL | Whether post-consumer obligations apply |
-| `reversion` | BOOLEAN | NULL | Whether a reversion clause exists |
-
-**Boolean notes:**
-- All boolean fields were converted from "Si"/"No" text values in the source
-
----
+> **Legacy Reference (`v0.1.1`):** The retired PostgreSQL `secop2ce` star schema dictionary is preserved in git tag [`v0.1.1`](https://github.com/bryanmg20/lupacop/releases/tag/v0.1.1).
