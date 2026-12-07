@@ -283,3 +283,14 @@ def test_router_rejects_empty_question():
 def test_infer_chart_spec_handles_empty_and_scalar():
     assert infer_chart_spec([]) is None
     assert infer_chart_spec([{"total_contracts": 275100}]) is None
+
+
+def test_router_defaults_to_minimal_thinking_level():
+    mock_genai = MagicMock()
+    mock_genai.models.generate_content.return_value = _make_gemini_response(text="Respuesta rápida.")
+    router = HybridQueryRouter(genai_client=mock_genai)
+    router.ask("¿Qué es SECOP II?")
+
+    cfg = mock_genai.models.generate_content.call_args.kwargs["config"]
+    assert cfg.thinking_config is not None
+    assert str(cfg.thinking_config.thinking_level).endswith("MINIMAL")

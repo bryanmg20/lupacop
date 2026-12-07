@@ -14,6 +14,7 @@ from src.embeddings.bigquery import (
     upsert_embeddings_batch,
 )
 from src.embeddings.model import (
+    _MODEL_CACHE,
     EMBEDDING_DIMENSION,
     PASSAGE_PREFIX,
     QUERY_PREFIX,
@@ -21,6 +22,7 @@ from src.embeddings.model import (
     embed_query,
     format_passage,
     format_query,
+    get_embedding_model,
 )
 from src.embeddings.pipeline import run_embeddings_pipeline
 
@@ -231,3 +233,12 @@ def test_run_embeddings_pipeline_chunks_and_upserts():
     assert loaded_rows[0]["record_id"] == "R1"
     assert loaded_rows[0]["signing_date"] == "2026-05-10"
     assert len(loaded_rows[0]["embedding"]) == EMBEDDING_DIMENSION
+
+
+def test_get_embedding_model_ignores_empty_cache_env(monkeypatch):
+    monkeypatch.setenv("FASTEMBED_CACHE_PATH", "")
+    _MODEL_CACHE.clear()
+    with patch("src.embeddings.model.TextEmbedding") as mock_cls:
+        get_embedding_model(model_name="BAAI/bge-small-en-v1.5")
+    mock_cls.assert_called_once_with(model_name="BAAI/bge-small-en-v1.5", cache_dir=None)
+    _MODEL_CACHE.clear()
