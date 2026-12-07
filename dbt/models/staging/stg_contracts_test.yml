@@ -1,0 +1,50 @@
+version: 2
+
+unit_tests:
+  - name: test_stg_contracts_dedup_and_cleaning
+    description: >
+      Verifies that stg_contracts deduplicates append-only rows by record_id keeping
+      the latest ingested_at, normalizes accented/punctuated categoricals, preserves
+      accents on RAG text, handles Si/Sí/No/No definido booleans, parses ISO-8601
+      dates and NUMERIC values, and extracts nested urlproceso.url.
+    model: stg_contracts
+    given:
+      - input: source('raw', 'contracts')
+        format: sql
+        rows: |
+          select
+            'CO1.PCCNTR.100' as record_id,
+            'row-old' as socrata_id,
+            'hash-old' as content_hash,
+            timestamp('2026-12-01 10:00:00+00') as ingested_at,
+            'run-1' as run_id,
+            parse_json('{"id_contrato":"CO1.PCCNTR.100","nombre_entidad":"OLD ENTITY","valor_del_contrato":"100"}') as payload
+          union all
+          select
+            'CO1.PCCNTR.100' as record_id,
+            'row-new' as socrata_id,
+            'hash-new' as content_hash,
+            timestamp('2026-12-06 16:40:20+00') as ingested_at,
+            'run-2' as run_id,
+            parse_json('{"id_contrato":"CO1.PCCNTR.100","proceso_de_compra":"CO1.BDOS.555","nombre_entidad":"CAJA DE LA VIVIENDA POPULAR//","departamento":"Nariño","entidad_centralizada":"Centralizada","estado_contrato":"En ejecución","objeto_del_contrato":"Prestación de servicios técnicos","fecha_de_firma":"2025-02-27T09:58:32.165","valor_del_contrato":"473000.50","dias_adicionados":"15","es_pyme":"Si","uso_de_etiquetado_ecol_gico":"Sí","habilita_pago_adelantado":"No Definido","nombre_del_banco":"No definido","documento_proveedor":".901105862|","urlproceso":{"url":"https://community.secop.gov.co/test"}}') as payload
+    expect:
+      rows:
+        - record_id: "CO1.PCCNTR.100"
+          contract_id: "CO1.PCCNTR.100"
+          process_id: "CO1.BDOS.555"
+          entity_name: "CAJA DE LA VIVIENDA POPULAR"
+          department: "NARINO"
+          is_centralized_entity: true
+          contract_state: "EN EJECUCION"
+          contract_object: "Prestación de servicios técnicos"
+          signing_date: "2025-02-27"
+          contract_value: 473000.50
+          additional_days: 15
+          is_pyme: true
+          uses_eco_labeling: true
+          allows_advance_payment: null
+          bank_name: null
+          provider_document: "901105862"
+          process_url: "https://community.secop.gov.co/test"
+          socrata_id: "row-new"
+          run_id: "run-2"

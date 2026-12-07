@@ -1,0 +1,211 @@
+version: 2
+
+models:
+  - name: stg_contracts
+    description: >
+      Cleaned, typed, and deduplicated staging view over append-only raw.contracts.
+      Extracts all 96 SECOP II JSON payload fields, applies consistent type casting
+      and text/boolean/sentinel normalization, and keeps the latest ingested version
+      per record_id. Preserves Spanish accents and casing on descriptive text fields
+      for Phase 4 RAG embeddings.
+    columns:
+      - name: record_id
+        description: "Primary deduplication key from raw.contracts (SECOP II id_contrato)."
+      - name: contract_id
+        description: "Cleaned SECOP II contract identifier (id_contrato)."
+      - name: process_id
+        description: "SECOP II procurement process identifier (proceso_de_compra)."
+      - name: contract_reference
+        description: "Entity-assigned contract reference number (referencia_del_contrato)."
+      - name: main_category_code
+        description: "UNSPSC main category code (codigo_de_categoria_principal)."
+      - name: entity_id
+        description: "SECOP II public entity code (codigo_entidad)."
+      - name: entity_nit
+        description: "Tax identification number (NIT) of the contracting public entity."
+      - name: provider_id
+        description: "SECOP II awarded supplier code (codigo_proveedor)."
+      - name: provider_document
+        description: "Tax or national ID document of the awarded supplier."
+      - name: entity_name
+        description: "Normalized uppercase name of the contracting public entity."
+      - name: entity_order
+        description: "Administrative order of the entity (e.g. NACIONAL, TERRITORIAL)."
+      - name: entity_branch
+        description: "Government branch of the entity (e.g. EJECUTIVO, CORPORACION AUTONOMA)."
+      - name: entity_sector
+        description: "Public sector classification of the entity."
+      - name: is_centralized_entity
+        description: "True when entidad_centralizada is Centralizada, false when Descentralizada."
+      - name: department
+        description: "Normalized uppercase Colombian department name."
+      - name: city
+        description: "Normalized uppercase municipality/city name."
+      - name: location_raw
+        description: "Original combined location string from SECOP II (localizaci_n)."
+      - name: provider_name
+        description: "Normalized uppercase name of the awarded supplier."
+      - name: provider_document_type
+        description: "Normalized document type of the awarded supplier (e.g. NIT, CEDULA DE CIUDADANIA)."
+      - name: is_pyme
+        description: "True if the awarded supplier is classified as a SME (PYME)."
+      - name: is_group
+        description: "True if the awarded supplier is a consortium or temporary union (es_grupo)."
+      - name: contract_state
+        description: "Normalized uppercase contract status (e.g. EN EJECUCION, MODIFICADO, TERMINADO)."
+      - name: contract_type
+        description: "Normalized uppercase contract type (e.g. PRESTACION DE SERVICIOS, SUMINISTROS)."
+      - name: contracting_modality
+        description: "Normalized uppercase procurement modality (e.g. CONTRATACION DIRECTA)."
+      - name: modality_justification
+        description: "Legal justification for the chosen procurement modality."
+      - name: resource_origin
+        description: "Normalized origin of contract funding (e.g. RECURSOS PROPIOS, DISTRIBUIDO)."
+      - name: expense_destination
+        description: "Normalized expense destination (e.g. FUNCIONAMIENTO, INVERSION)."
+      - name: delivery_conditions
+        description: "Delivery terms specified in the contract."
+      - name: contract_duration_raw
+        description: "Raw contract duration text (e.g. '2 Mes(es)', '315 Dia(s)')."
+      - name: contract_object
+        description: "Contract object/purpose text (original accents & casing preserved for RAG)."
+      - name: process_description
+        description: "Procurement process description text (original accents & casing preserved for RAG)."
+      - name: process_url
+        description: "Canonical SECOP II public URL extracted from urlproceso.url."
+      - name: execution_address
+        description: "Physical address where the contract is executed."
+      - name: signing_date
+        description: "Contract signing date (fecha_de_firma)."
+      - name: start_date
+        description: "Contract execution start date (fecha_de_inicio_del_contrato)."
+      - name: end_date
+        description: "Contract execution end date (fecha_de_fin_del_contrato)."
+      - name: last_update_date
+        description: "Last update date reported by SECOP II (ultima_actualizacion)."
+      - name: liquidation_start_date
+        description: "Contract liquidation start date."
+      - name: liquidation_end_date
+        description: "Contract liquidation end date."
+      - name: extension_notification_date
+        description: "Notification date for contract extension, if any."
+      - name: post_consumer_start_date
+        description: "Start date of post-consumer obligations, if applicable."
+      - name: post_consumer_end_date
+        description: "End date of post-consumer obligations, if applicable."
+      - name: reversion_start_date
+        description: "Start date of asset reversion obligations, if applicable."
+      - name: reversion_end_date
+        description: "End date of asset reversion obligations, if applicable."
+      - name: contract_value
+        description: "Total contract value in COP (valor_del_contrato)."
+      - name: paid_value
+        description: "Total amount paid to date in COP (valor_pagado)."
+      - name: advance_payment_value
+        description: "Advance payment value in COP (valor_de_pago_adelantado)."
+      - name: pending_payment_value
+        description: "Pending payment balance in COP (valor_pendiente_de_pago)."
+      - name: invoiced_value
+        description: "Total invoiced value in COP (valor_facturado)."
+      - name: amortized_value
+        description: "Total amortized value in COP (valor_amortizado)."
+      - name: pending_amortization_value
+        description: "Pending amortization value in COP (valor_pendiente_de)."
+      - name: pending_execution_value
+        description: "Pending execution value in COP (valor_pendiente_de_ejecucion)."
+      - name: additional_days
+        description: "Number of days added to the contract via extensions (dias_adicionados)."
+      - name: pgn_budget_value
+        description: "Funding from Presupuesto General de la Nación (PGN) in COP."
+      - name: sgp_budget_value
+        description: "Funding from Sistema General de Participaciones (SGP) in COP."
+      - name: sgr_budget_value
+        description: "Funding from Sistema General de Regalías (SGR) in COP."
+      - name: own_resources_value
+        description: "Funding from entity own resources in COP."
+      - name: local_own_resources_value
+        description: "Funding from local government / indigenous reserve own resources in COP."
+      - name: credit_resources_value
+        description: "Funding from credit resources in COP."
+      - name: cdp_balance_value
+        description: "Budget availability certificate (CDP) balance in COP."
+      - name: validity_balance_value
+        description: "Fiscal validity balance (saldo_vigencia) in COP."
+      - name: can_be_extended
+        description: "True if the contract allows extensions (el_contrato_puede_ser_prorrogado)."
+      - name: allows_advance_payment
+        description: "True if advance payment is enabled (habilita_pago_adelantado)."
+      - name: has_liquidation
+        description: "True if the contract requires liquidation (liquidaci_n)."
+      - name: has_environmental_obligation
+        description: "True if the contract includes environmental obligations."
+      - name: has_post_consumer_obligations
+        description: "True if the contract includes post-consumer obligations (obligaciones_postconsumo)."
+      - name: has_post_consumer_obligations_alt
+        description: "Secondary post-consumer flag in SECOP II (obligaciones_posconsumo)."
+      - name: has_reversion
+        description: "True if the contract includes asset reversion clauses."
+      - name: is_post_conflict
+        description: "True if the contract is tagged as post-conflict."
+      - name: uses_standard_documents
+        description: "True if Colombia Compra Eficiente standard documents were used."
+      - name: standard_documents_description
+        description: "Description of standard documents used, if any."
+      - name: peace_agreement_pillars
+        description: "Peace agreement pillars associated with the contract."
+      - name: peace_agreement_points
+        description: "Peace agreement points associated with the contract."
+      - name: has_environmental_evaluation_criteria
+        description: "True if bid evaluation included environmental criteria."
+      - name: has_environmental_sustainability_criteria
+        description: "True if environmental sustainability criteria applied."
+      - name: has_environmental_contractual_obligations
+        description: "True if contractual/post-contractual environmental obligations applied."
+      - name: has_environmental_technical_requirements
+        description: "True if technical specifications included environmental requirements."
+      - name: uses_eco_labeling
+        description: "True if eco-labeling requirements were used."
+      - name: legal_rep_name
+        description: "Normalized name of the supplier's legal representative."
+      - name: legal_rep_id
+        description: "Identification number of the supplier's legal representative."
+      - name: legal_rep_id_type
+        description: "Document type of the supplier's legal representative."
+      - name: legal_rep_gender
+        description: "Reported gender of the supplier's legal representative."
+      - name: legal_rep_nationality
+        description: "Nationality code of the supplier's legal representative."
+      - name: legal_rep_address
+        description: "Address of the supplier's legal representative (clean layer only)."
+      - name: spending_officer_name
+        description: "Normalized name of the spending officer (ordenador del gasto)."
+      - name: spending_officer_id
+        description: "Document number of the spending officer."
+      - name: spending_officer_id_type
+        description: "Document type of the spending officer."
+      - name: payment_officer_name
+        description: "Normalized name of the payment officer (ordenador de pago)."
+      - name: payment_officer_id
+        description: "Document number of the payment officer."
+      - name: payment_officer_id_type
+        description: "Document type of the payment officer."
+      - name: supervisor_name
+        description: "Normalized name of the contract supervisor."
+      - name: supervisor_id
+        description: "Document number of the contract supervisor."
+      - name: supervisor_id_type
+        description: "Document type of the contract supervisor."
+      - name: bank_name
+        description: "Normalized bank name reported on the contract."
+      - name: bank_account_type
+        description: "Bank account type (e.g. AHORROS, CORRIENTE)."
+      - name: bank_account_number
+        description: "Bank account number reported on the contract (clean layer only)."
+      - name: socrata_id
+        description: "Socrata system :id from the winning raw record."
+      - name: content_hash
+        description: "Deterministic SHA-256 content hash of the raw JSON payload."
+      - name: ingested_at
+        description: "UTC timestamp when the latest version of the row was ingested."
+      - name: run_id
+        description: "Pipeline run UUID that ingested the latest version of the row."
