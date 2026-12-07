@@ -1,0 +1,58 @@
+version: 2
+
+unit_tests:
+  - name: test_gold_contracts_derived_metrics
+    description: >
+      Verifies derived analytical columns in gold.contracts: signing_year,
+      signing_month, contract_duration_days (valid vs inverted dates),
+      payment_progress_pct (normal vs zero contract_value), and deduplicated
+      search_text construction.
+    model: contracts
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_contracts')
+        rows:
+          - record_id: "CO1.PCCNTR.1"
+            contract_id: "CO1.PCCNTR.1"
+            entity_name: "ALCALDIA DE MEDELLIN"
+            department: "ANTIOQUIA"
+            provider_document: "900123456"
+            contract_type: "SUMINISTROS"
+            contract_object: "Compra de insumos médicos"
+            process_description: "Compra de insumos médicos"
+            signing_date: "2025-03-15"
+            start_date: "2025-03-20"
+            end_date: "2025-04-19"
+            contract_value: 1000000
+            paid_value: 250000
+            ingested_at: "2026-12-06 16:40:20+00"
+          - record_id: "CO1.PCCNTR.2"
+            contract_id: "CO1.PCCNTR.2"
+            entity_name: "HOSPITAL CENTRAL"
+            department: "NARINO"
+            provider_document: "800555111"
+            contract_type: "PRESTACION DE SERVICIOS"
+            contract_object: "Servicios de enfermería"
+            process_description: "Apoyo urgencias nocturnas"
+            signing_date: "2024-11-05"
+            start_date: "2024-12-10"
+            end_date: "2024-12-01"
+            contract_value: 0
+            paid_value: 0
+            ingested_at: "2026-12-06 16:40:20+00"
+    expect:
+      rows:
+        - record_id: "CO1.PCCNTR.1"
+          signing_year: 2025
+          signing_month: "2025-03-01"
+          contract_duration_days: 30
+          payment_progress_pct: 25.0
+          search_text: "ALCALDIA DE MEDELLIN | ANTIOQUIA | SUMINISTROS | Compra de insumos médicos"
+        - record_id: "CO1.PCCNTR.2"
+          signing_year: 2024
+          signing_month: "2024-11-01"
+          contract_duration_days: null
+          payment_progress_pct: null
+          search_text: "HOSPITAL CENTRAL | NARINO | PRESTACION DE SERVICIOS | Servicios de enfermería | Apoyo urgencias nocturnas"
