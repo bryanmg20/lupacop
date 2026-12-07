@@ -5,6 +5,7 @@ env/
 .env
 
 data/
+planes/
 .ipynb_checkpoints/
 
 logs/

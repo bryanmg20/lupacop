@@ -139,7 +139,7 @@ More datasets are added only when they answer a new user question (see *Later*).
 ### Later (after v1.0.0)
 - **PySpark** comparison notebook over GCS Parquet (if needed for learning or larger workloads).
 - **Firestore** if user accounts, saved searches, or chat history are added to the web app.
-- **Query response cache** (exact normalized + entity-guarded semantic cache via in-memory / Firestore TTL) to drop repeated `/ask` latency from ~10 s to `< 20 ms` — see [`planes/query_cache_plan.md`](../planes/query_cache_plan.md).
+- **Query response cache** (exact normalized + entity-guarded semantic cache via in-memory / Firestore TTL) to drop repeated `/ask` latency from ~10 s to `< 20 ms`.
 - Additional SECOP II datasets (bids, invoices, guarantees, annual procurement plans) or SECOP I when they answer a new user question.
 
 ---
