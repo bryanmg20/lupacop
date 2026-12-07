@@ -1,0 +1,53 @@
+version: 2
+
+sources:
+  - name: raw
+    description: "Append-only raw landing layer in BigQuery populated by src/raw/pipeline.py."
+    database: "{{ env_var('GCP_PROJECT_ID', 'lupacop-data') }}"
+    schema: "{{ env_var('BQ_RAW_DATASET', 'raw') }}"
+    config:
+      freshness:
+        warn_after: {count: 48, period: hour}
+        error_after: {count: 7, period: day}
+    tables:
+      - name: contracts
+        description: "Append-only raw SECOP II electronic contracts (one JSON payload per API row)."
+        config:
+          loaded_at_field: ingested_at
+        columns:
+          - name: payload
+            description: "Full raw JSON row returned by the SECOP II Socrata API."
+          - name: record_id
+            description: "Source business key (id_contrato for SECOP II contracts)."
+          - name: socrata_id
+            description: "Socrata system :id used for deterministic keyset pagination."
+          - name: content_hash
+            description: "Deterministic hash of payload for change detection."
+          - name: ingested_at
+            description: "UTC timestamp when the row was downloaded."
+          - name: run_id
+            description: "Ingestion run identifier referencing raw.ingestion_runs."
+
+      - name: ingestion_runs
+        description: "Audit log of SECOP II raw ingestion pipeline runs."
+        config:
+          loaded_at_field: started_at
+        columns:
+          - name: run_id
+            description: "Unique UUID for the pipeline run."
+          - name: source
+            description: "SECOP II source name (e.g. contracts, processes, amendments)."
+          - name: mode
+            description: "Run mode: initial or incremental."
+          - name: started_at
+            description: "UTC timestamp when the run started."
+          - name: finished_at
+            description: "UTC timestamp when the run finished."
+          - name: status
+            description: "Run outcome: running, succeeded, or failed."
+          - name: error
+            description: "Error message if the run failed."
+          - name: rows_fetched
+            description: "Total rows downloaded from the source API."
+          - name: rows_loaded
+            description: "Total rows appended to the raw table."
