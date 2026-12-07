@@ -17,8 +17,8 @@ Take the project from the initial PostgreSQL ETL (**v0.1.0**) to a **v1.0.0** (w
 | Python 3.12, pandas, SQL, FastAPI, pytest, Docker | Already in the project | All |
 | GitHub Actions (CI), GitHub Projects, branch protection, ruff, pre-commit | Adopted | 0 |
 | CodeRabbit | Adopted (free OSS plan) | 0.2 |
-| **BigQuery + Cloud Storage (GCS)** — raw ELT layer & checkpoints | New | 1 |
-| **dbt (`dbt-bigquery`)** — staging → marts & data quality tests | New | 2 |
+| **BigQuery + Cloud Storage (GCS)** — raw ELT layer & checkpoints | Adopted | 1 |
+| **dbt (`dbt-bigquery`)** — staging → marts & data quality tests | Adopted | 2 |
 | **Orchestration** (Airflow or Cloud Run Jobs + Scheduler) | New | 3 |
 | **Hybrid RAG & Text-to-SQL** (BigQuery `VECTOR_SEARCH` + Gemini + FastAPI) | New | 4 |
 | **Web frontend + dynamic charts** (Cloud Run + Vercel / Cloudflare Pages) | New | 5 |
@@ -95,14 +95,14 @@ More datasets are added only when they answer a new user question (see *Later*).
 
 **I should be able to explain:** why store raw data in BigQuery, why GCS for checkpoints instead of local files or BigQuery DML, and what happens if the pipeline fails mid-run or runs twice.
 
-### Phase 2 — dbt (`dbt-bigquery`)
+### Phase 2 — dbt (`dbt-bigquery`) ✅
 **Technologies:** `dbt-core`, `dbt-bigquery`, `dbt_utils`, dbt docs.
 
-- Staging (`clean`) → marts (`gold`) models in BigQuery, migrating the cleaning and business rules from `src/transform/`
-- Deduplication from append-only `raw.contracts` to latest record version (`record_id` + `ingested_at`)
-- Analytical `gold` table(s) partitioned by date and clustered by entity/department (OBT first for `contracts`, evolving to star schema when multi-source joins are added)
-- dbt data quality tests (including rules from `sql/quality_test.sql`) and `dbt build` in CI
-- Remove or archive legacy pandas/PostgreSQL transform & load code
+- Staging (`clean.stg_contracts` view) → marts (`gold.contracts` incremental OBT) in BigQuery, migrating and expanding cleaning/normalization rules via reusable macros (`#41`, `#42`)
+- Deduplication from append-only `raw.contracts` (`276,100` rows) to latest record version (`275,100` unique rows, `0` duplicates) via `QUALIFY ROW_NUMBER()` (`#42`)
+- Analytical `gold.contracts` table partitioned monthly by `signing_date` and clustered by `department`, `entity_name`, `provider_document` (`486.70 MiB`, `MERGE` incremental re-runs scanning `5.2 MiB`) (`#43`)
+- 27 automated dbt tests (`error` for critical keys/nulls, `warn` for known SECOP II upstream anomalies, plus 2 unit tests) and `dbt deps` + `dbt parse` in GitHub Actions CI (`#44`, `#45`)
+- Retired legacy PostgreSQL/pandas/FastAPI v0.1 code and assets (permanently archived at tag `v0.1.1`) (`#46`)
 
 **I should be able to explain:** incremental models, why staging is separate from marts, OBT vs. star schema trade-offs in BigQuery, and what each data quality test catches.
 
@@ -176,10 +176,20 @@ More datasets are added only when they answer a new user question (see *Later*).
 | 2026-12-06 | — | Updated `v1.0.0` product vision to **LupaCop**: natural-language search + dynamic charts powered by hybrid RAG + Text-to-SQL | Higher real-world usefulness for journalists, SMEs, and researchers querying SECOP II without knowing SQL |
 | 2026-12-06 | 1 | Renamed repository from `secop2hub` to `lupacop` | Align repository name and URLs with the LupaCop product identity |
 | 2026-12-06 | 1 | Switched from per-phase git tags to product-milestone tags (next tag at the natural-language search MVP instead of tagging `v0.3.0` after Phase 1) | Internal engineering phases are tracked with GitHub Milestones; tags/releases should mark usable product milestones |
+| 2026-12-07 | 2 | Extracted and cleaned all 96 SECOP II JSON fields in `clean.stg_contracts` via 6 reusable dbt macros (`dbt/macros/cleaning.sql`), preserving Spanish accents/casing on RAG text | Avoids re-engineering staging later while keeping SQL DRY and RAG-ready |
+| 2026-12-07 | 2 | Materialized `gold.contracts` as an incremental `MERGE` OBT partitioned monthly by `signing_date` and clustered by `department`, `entity_name`, `provider_document`, excluding PII/banking fields | Minimizes BigQuery scan costs (`5.2 MiB` incremental re-runs), keeps Text-to-SQL simple and safe, and prepares `search_text` for Phase 4 RAG |
+| 2026-12-07 | 2 | Separated dbt quality tests into `severity: error` (duplicates, null keys) vs. `severity: warn` (known SECOP II source anomalies) and ran `dbt deps` + `dbt parse` in CI without GCP credentials | Blocks real pipeline defects while monitoring upstream data drift without breaking PRs or daily builds |
+| 2026-12-07 | 2 | Retired legacy PostgreSQL/pandas/FastAPI v0.1 code, Docker Postgres service, and old assets (`#46`) | Keeps repo focused on the active BigQuery + GCS + dbt stack while preserving v0.1 in git tag `v0.1.1` |
 
 ## 8. Changelog
 
 ### [Unreleased]
+- **Phase 2 completed** (`dbt-bigquery` `raw` → `clean` → `gold` + CI + legacy retirement):
+  - Initialized `dbt/` (`dbt-core==1.12.8`, `dbt-bigquery==1.12.5`, `dbt_utils==1.4.2`), created `clean` and `gold` datasets in `lupacop-data` (`us-central1`), and declared `raw` sources with freshness checks (`#41`).
+  - Built `clean.stg_contracts` view with 6 reusable cleaning macros, 96 extracted JSON fields (`99` columns), `QUALIFY` deduplication (`276,100` → `275,100` unique rows), and unit test (`#42`).
+  - Built incremental `gold.contracts` OBT mart (`66` columns, `486.70 MiB`), partitioned monthly by `signing_date`, clustered by `department, entity_name, provider_document`, with derived metrics and `search_text` (`#43`).
+  - Migrated `sql/quality_test.sql` into 27 automated dbt tests (`PASS=22 WARN=5 ERROR=0`), added `dbt deps` + `dbt parse` to GitHub Actions CI, and retired legacy PostgreSQL/pandas/FastAPI v0.1 code (`#44`–`#46`).
+  - Updated README, architecture, data dictionary, and roadmap with verified Phase 2 evidence (`#47`).
 - **Phase 1 completed** (BigQuery + GCS raw ELT layer):
   - Roadmap updated to Google Cloud (BigQuery + GCS) ELT, `dbt-bigquery`, single-source vertical slice (`contracts`) in Phase 1, and hybrid RAG + Text-to-SQL + charts (`LupaCop`) as the `v1.0.0` product vision.
   - BigQuery `raw` dataset (`raw.contracts` append-only JSON + `raw.ingestion_runs` audit log), GCS checkpoints, BigQuery incremental watermarks, and page-by-page full-column ingestion implemented (`#22`–`#25`).

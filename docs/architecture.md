@@ -1,10 +1,10 @@
 # Architecture
 
-This document describes the architectural decisions behind **SECOP II Hub / LupaCop** and explains how data flows through the **Google Cloud (BigQuery + Cloud Storage) ELT** raw layer implemented in Phase 1.
+This document describes the architectural decisions behind **LupaCop** and explains how data flows through the **Google Cloud (BigQuery + Cloud Storage + dbt) ELT** pipeline implemented across Phases 1 and 2.
 
 ---
 
-## 1. General ELT Flow
+## 1. End-to-End ELT Flow
 
 ```
 SECOP II Socrata API
@@ -15,18 +15,35 @@ SECOP II Socrata API
         ▼
   src/raw/loader.py (SHA-256 content_hash + NDJSON batch load)
         │
-        ├──► BigQuery: raw.<source>          (append-only JSON payloads, partitioned by DATE(ingested_at))
+        ├──► BigQuery: raw.contracts         (append-only JSON payloads, partitioned by DATE(ingested_at))
         ├──► BigQuery: raw.ingestion_runs    (audit log of every run: status, counts, error)
         └──► Cloud Storage: checkpoints/<source>.json  (resumable :id cursor for initial loads)
                                    │
-                                   ▼  (Phase 2 — upcoming)
-                      dbt-bigquery (clean → gold marts & tests)
+                                   ▼  dbt-bigquery (Phase 2 — Active)
+                 clean.stg_contracts (view: JSON extraction, macros, QUALIFY dedup)
+                                   │
+                                   ▼
+                 gold.contracts (incremental merge OBT · partitioned: signing_date MONTH
+                                 clustered: department, entity_name, provider_document)
                                    │
                                    ▼  (Phase 4–5 — upcoming)
            FastAPI (Cloud Run): Hybrid RAG (VECTOR_SEARCH) + Safe Text-to-SQL → LupaCop Web
 ```
 
-### Core Modules (`src/raw/`)
+### dbt Lineage Graph
+
+```mermaid
+flowchart LR
+    raw_c["source: raw.contracts"] --> stg["clean.stg_contracts (view)"]
+    stg --> gold["gold.contracts (incremental table)"]
+    stg --> t1["Schema & Unit Tests"]
+    gold --> t2["Schema, dbt_utils, Singular & Unit Tests"]
+```
+
+---
+
+## 2. Raw Ingestion Layer (`src/raw/`)
+
 - [`src/extract.py`](../src/extract.py): fetches one page at a time (`extract_page`) using `$select=*,:id`, keyset pagination on `:id ASC`, and exponential backoff (up to 3 retries on HTTP 408/429/5xx, timeouts, and connection errors).
 - [`src/raw/sources.py`](../src/raw/sources.py): source registry (`SourceConfig`) holding each dataset's env URL variable, business key (`record_id_col`), and watermark columns.
 - [`src/raw/bigquery.py`](../src/raw/bigquery.py): initializes BigQuery via Application Default Credentials (ADC) and idempotently creates the `raw` dataset and source-agnostic raw tables.
@@ -35,64 +52,55 @@ SECOP II Socrata API
 - [`src/raw/loader.py`](../src/raw/loader.py): computes deterministic SHA-256 `content_hash`, builds append-only raw rows, and loads each page into BigQuery via `load_table_from_json` (free batch load, no streaming insert costs).
 - [`src/raw/pipeline.py`](../src/raw/pipeline.py): CLI and orchestrator wiring all components page-by-page.
 
----
-
-## 2. Ingestion Modes & State Management
-
-### Initial Load (`--mode initial`)
-- Checks `gs://<GCS_BUCKET>/checkpoints/<source>.json` for a saved `last_row_id` (`:id`).
-- Pages through the API in chunks (`--page-size`, default 5,000), appending each page to `raw.<source>` in BigQuery.
-- **After** BigQuery confirms the page load, overwrites `checkpoints/<source>.json` in GCS with the latest `:id` and timestamp.
-- When the API returns an empty page (full history finished), clears the checkpoint blob.
-- Supports `--max-pages` for bounded test or phased backfills without clearing the checkpoint.
-
-**Why GCS for checkpoints instead of local files or BigQuery DML?**
-- Local files (`offset.txt`) are lost in ephemeral cloud containers (Cloud Run Jobs).
-- Per-page `UPDATE`/`MERGE` statements in BigQuery are slow and subject to DML quotas; overwriting a ~50-byte JSON object in GCS takes milliseconds and costs practically $0.
-
-### Incremental Load (`--mode incremental`)
-- Queries `MAX(ultima_actualizacion)` and `MAX(fecha_de_firma)` **once at the start of the run** directly from `raw.<source>`'s `JSON` payload in BigQuery.
-- Applies a **3-day lookback window** (`src/soql.py`) to capture late-arriving updates.
-- Keeps the start dates fixed while paging through `:id ASC` so newly loaded rows cannot push the window forward and skip records.
+### Ingestion Modes & State Management
+- **Initial Load (`--mode initial`):** resumes from `gs://<GCS_BUCKET>/checkpoints/<source>.json`, appends pages to `raw.<source>`, updates the GCS checkpoint after each confirmed load, and clears the checkpoint when history completes. Using GCS avoids ephemeral container loss (`offset.txt`) and BigQuery per-page DML quotas.
+- **Incremental Load (`--mode incremental`):** computes `MAX(ultima_actualizacion)` and `MAX(fecha_de_firma)` once at run start from `raw.<source>` with a **3-day lookback window** (`src/soql.py`) to capture late updates safely.
 
 ---
 
-## 3. Append-Only Raw & Idempotency
+## 3. dbt Transformation Layer (`dbt/`)
 
-- **Append-only (`WRITE_APPEND`):** every page load appends rows with `ingested_at` and `run_id`. Batch loads are free in BigQuery and never trigger full-table scans on write.
-- **Change detection (`content_hash`):** deterministic SHA-256 over the canonical JSON payload (`sort_keys=True`).
-- **Safe retries & deduplication:** if a page is retried or re-fetched during the 3-day lookback, duplicate copies land harmlessly in `raw.<source>`. Downstream `dbt` models (Phase 2) resolve the latest state per business key (`record_id`) with:
-  ```sql
-  QUALIFY ROW_NUMBER() OVER (PARTITION BY record_id ORDER BY ingested_at DESC) = 1
-  ```
+All SQL transformations and quality checks live under [`dbt/`](../dbt/) targeting BigQuery (`lupacop-data`, `us-central1`) with ADC (`oauth`) auth and a `1 GiB` `maximum_bytes_billed` guardrail.
+
+- **Reusable Macros ([`dbt/macros/cleaning.sql`](../dbt/macros/cleaning.sql) & [`generate_schema_name.sql`](../dbt/macros/generate_schema_name.sql)):**
+  - `parse_secop_date`, `parse_secop_numeric`, `parse_secop_int`, `parse_secop_bool` (handles both `"Si"` and accented `"Sí"`), `clean_text` (strips accents/punctuation and normalizes sentinels like `"No definido"`/`"Sin Descripcion"` to `NULL`, with `uppercase=false` preserving Spanish accents/casing on RAG text), and `clean_id`.
+  - `generate_schema_name` writes staging models directly to `clean` and marts directly to `gold`.
+- **Staging Layer — `clean.stg_contracts` (`view`):**
+  - Deduplicates append-only `raw.contracts` using `QUALIFY ROW_NUMBER() OVER (PARTITION BY record_id ORDER BY ingested_at DESC, socrata_id DESC) = 1`.
+  - Extracts, types, and cleans all 96 JSON payload fields + 4 ingestion metadata columns (`99` columns total) with `0` duplicate storage.
+- **Mart Layer — `gold.contracts` (`incremental` table, `merge` on `record_id`):**
+  - Filters new/updated rows via `WHERE ingested_at > (SELECT COALESCE(MAX(ingested_at), TIMESTAMP('1970-01-01')) FROM {{ this }})` and merges on `record_id` without duplicates (`5.2 MiB` scanned on zero-change re-runs vs. `~520 MiB` full raw table).
+  - **Partitioned** monthly by `signing_date` and **clustered** by `department`, `entity_name`, and `provider_document` for low-cost BI, Text-to-SQL, and RAG pre-filtering.
+  - Excludes sensitive banking/personal fields (`bank_account_number`, `legal_rep_address`, official IDs) and adds derived columns (`signing_year`, `signing_month`, `contract_duration_days`, `payment_progress_pct`, `search_text`).
+- **Automated Data Quality & Unit Tests (`27` tests total):**
+  - `severity: error` (`unique`, `not_null` on keys and critical fields) — blocks `dbt build` on pipeline defects.
+  - `severity: warn` (`accepted_values` on `contract_state`, `dbt_utils.expression_is_true` on monetary non-negativity, and 4 singular tests in `dbt/tests/`) — surfaces known SECOP II source anomalies without breaking downstream consumers.
+  - 2 native dbt unit tests verifying deduplication, cleaning macros, and derived mart metrics on synthetic inputs.
+- **CI Validation (`.github/workflows/ci.yml`):** runs `ruff`, `pytest`, and `dbt deps` + `dbt parse` (using `profiles.yml.example`) on every PR without requiring live BigQuery credentials.
 
 ---
 
 ## 4. How to Add a New SECOP II Source
 
-Adding another Socrata dataset (e.g., `processes` or `amendments`) requires **configuration only**, not new ingestion code:
-
 1. Add the dataset URL env var to `.env` and `.env.example` (e.g., `API_SECOPII_PROCESSES`).
-2. Register a new `SourceConfig` entry in [`src/raw/sources.py`](../src/raw/sources.py) specifying `name`, `env_url_var`, `record_id_col`, `update_col`, and `signing_col`.
-3. Run:
-   ```bash
-   python -m src.raw.pipeline --source <new_source> --mode initial --page-size 5000 --max-pages 1
-   ```
-   The pipeline automatically creates `raw.<new_source>` with the shared schema, tracks runs in `raw.ingestion_runs`, and stores its checkpoint at `checkpoints/<new_source>.json`.
+2. Register a new `SourceConfig` entry in [`src/raw/sources.py`](../src/raw/sources.py).
+3. Run `python -m src.raw.pipeline --source <new_source> --mode initial --page-size 5000 --max-pages 1`.
+4. Declare the new table in `dbt/models/staging/sources.yml`, add `stg_<new_source>.sql` in `clean`, and join/model it into `gold` (evolving from single-source OBT to a grain-separated star schema).
 
 ---
 
-## 5. Trade-offs
+## 5. Key Trade-offs
 
 | Decision | Benefit | Trade-off |
 |----------|---------|-----------|
-| BigQuery `JSON` payload (all columns) | Never needs a full re-download when a new field or RAG text column is needed | Larger logical size (~1.9 KB/row) than a narrow typed table |
-| Append-only `raw` + dbt dedup | Free batch loads, full history preserved, safe retries | Deduplication is deferred to Phase 2 (`clean` layer) |
+| BigQuery `JSON` payload in `raw` | Never needs a full re-download when a new field or RAG text column is needed | Larger logical size (~1.9 KB/row) than a narrow typed table |
+| Separate `clean` (view) vs. `gold` (incremental table) | `clean` stays 1:1 with source at `0` extra storage; `gold` optimizes query cost, security, and business metrics | Two-hop DAG instead of a single transformation query |
+| OBT first in `gold.contracts` vs. Star Schema | Zero `JOIN` overhead in BigQuery, simpler & higher-accuracy Text-to-SQL for single-source `contracts` | Must evolve into grain-separated fact/dimension tables when adding Processes & Amendments in Phase 5 to prevent fan-out |
+| `error` vs. `warn` dbt test severities | Hard-stops duplicates/null keys while monitoring known SECOP II upstream anomalies without breaking daily runs | Requires periodic review of `WARN` counts to detect new upstream drift |
 | GCS JSON checkpoints | Persistent in cloud containers, instant, avoids BigQuery DML | Adds Cloud Storage alongside BigQuery |
-| Keyset pagination on `:id ASC` | Stable over millions of rows without skipping ties | Slices contain mixed years rather than strict chronological order |
 
 ---
 
-## 6. Legacy Reference (`v0.1.x` PostgreSQL ETL)
+## 6. Legacy Reference (`v0.1.1` PostgreSQL ETL)
 
-Prior to Phase 1, the pipeline ran `SECOP II API → pandas transforms → PostgreSQL 15 Star Schema` on a DigitalOcean Droplet using local `offset.txt` checkpoints. That snapshot is preserved in git tag `v0.1.1` and will be removed once Phase 2 (`dbt-bigquery`) completes.
+Prior to Phase 1, the pipeline ran `SECOP II API → pandas transforms → PostgreSQL 15 Star Schema → FastAPI v0.1` on a DigitalOcean Droplet. That code was retired in Phase 2 (`#46`) and remains permanently archived at git tag [`v0.1.1`](https://github.com/bryanmg20/lupacop/releases/tag/v0.1.1).
