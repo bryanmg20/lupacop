@@ -46,4 +46,10 @@ Run from the `dbt/` directory (with `DBT_PROFILES_DIR=.`):
 - `dbt parse` — validate YAML, Jinja, and project config without hitting BigQuery.
 - `dbt compile` — render SQL to `dbt/target/compiled/` without executing queries.
 - `dbt source freshness` — check how recently `raw.contracts` and `raw.ingestion_runs` were loaded.
-- `dbt build` — run models and tests in dependency order.
+- `dbt test` — run all schema, singular, and unit tests.
+- `dbt build` — run models and all tests in dependency order against BigQuery (`lupacop-data`).
+
+## CI vs. local execution
+
+- **GitHub Actions CI (`.github/workflows/ci.yml`):** on every PR, copies `profiles.yml.example` → `profiles.yml` and runs `dbt deps` + `dbt parse` without requiring live BigQuery credentials, catching YAML, Jinja, macro, and schema syntax errors early.
+- **Full local build against BigQuery:** run `DBT_PROFILES_DIR=. dbt build` from `dbt/` (using your local ADC credentials) to materialize `clean.stg_contracts`, incrementally merge `gold.contracts`, and run all data quality and unit tests.

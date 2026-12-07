@@ -62,3 +62,12 @@ jobs:
 
       - name: Run tests
         run: pytest -q
+
+      - name: Validate dbt project (deps + parse)
+        working-directory: dbt
+        env:
+          DBT_PROFILES_DIR: .
+        run: |
+          cp profiles.yml.example profiles.yml
+          dbt deps
+          dbt parse
