@@ -1,0 +1,16 @@
+# Copy this file to `dbt/profiles.yml` (gitignored) and run dbt with DBT_PROFILES_DIR=.
+# Authenticates via Application Default Credentials (gcloud auth application-default login).
+lupacop:
+  target: dev
+  outputs:
+    dev:
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('GCP_PROJECT_ID', 'lupacop-data') }}"
+      dataset: clean
+      location: "{{ env_var('GCP_REGION', 'us-central1') }}"
+      threads: 4
+      priority: interactive
+      job_execution_timeout_seconds: 300
+      # Cost guardrail: 1 GiB max billed per query (adjust if full backfill rebuild exceeds 1 GiB)
+      maximum_bytes_billed: 1073741824
