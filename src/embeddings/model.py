@@ -67,7 +67,13 @@ def get_embedding_model(
     cache_dir: str | None = None,
 ) -> TextEmbedding:
     """Load and cache the fastembed TextEmbedding model instance."""
-    resolved_cache_dir = cache_dir if cache_dir is not None else (os.getenv("FASTEMBED_CACHE_PATH") or None)
+    env_cache = os.environ.get("FASTEMBED_CACHE_PATH")
+    if env_cache == "":
+        # Prevent fastembed/huggingface_hub from treating an empty env var as CWD.
+        os.environ.pop("FASTEMBED_CACHE_PATH", None)
+        env_cache = None
+
+    resolved_cache_dir = cache_dir if cache_dir is not None else (env_cache or None)
     cache_key = (model_name, resolved_cache_dir)
 
     if cache_key not in _MODEL_CACHE:

@@ -19,6 +19,7 @@ from src.search.text_to_sql import run_analytics_sql
 logger = get_logger(__name__)
 
 DEFAULT_GEMINI_MODEL = "gemini-flash-lite-latest"
+DEFAULT_THINKING_LEVEL = "MINIMAL"
 
 
 def get_genai_client() -> genai.Client:
@@ -185,6 +186,7 @@ class HybridQueryRouter:
         bq_client: bigquery.Client | None = None,
         embedding_model: Any | None = None,
         model_name: str | None = None,
+        thinking_level: str | None = None,
         project_id: str | None = None,
         dataset_id: str = "gold",
         semantic_search_fn: Callable[..., dict[str, Any]] = search_contracts_semantic,
@@ -196,6 +198,16 @@ class HybridQueryRouter:
         self._bq_client = bq_client
         self._embedding_model = embedding_model
         self.model_name = model_name or os.getenv("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL
+        resolved_level = (
+            (
+                thinking_level
+                if thinking_level is not None
+                else os.getenv("GEMINI_THINKING_LEVEL", DEFAULT_THINKING_LEVEL)
+            )
+            .strip()
+            .upper()
+        )
+        self.thinking_level = resolved_level or None
         self.project_id = project_id or os.getenv("GCP_PROJECT_ID") or "lupacop-data"
         self.dataset_id = dataset_id
         self._semantic_search_fn = semantic_search_fn
@@ -300,10 +312,16 @@ class HybridQueryRouter:
         contents: list[Any] = [
             types.Content(role="user", parts=[types.Part.from_text(text=cleaned_question)]),
         ]
+        thinking_cfg = (
+            types.ThinkingConfig(thinking_level=self.thinking_level)
+            if self.thinking_level and self.thinking_level not in {"OFF", "NONE"}
+            else None
+        )
         config = types.GenerateContentConfig(
             system_instruction=self._system_prompt,
             tools=[self._tools],
             temperature=0.1,
+            thinking_config=thinking_cfg,
         )
 
         sources_by_id: dict[str, SourceReference] = {}
@@ -359,6 +377,7 @@ class HybridQueryRouter:
             summary_config = types.GenerateContentConfig(
                 system_instruction=self._system_prompt,
                 temperature=0.1,
+                thinking_config=thinking_cfg,
             )
             final_response = client.models.generate_content(
                 model=self.model_name,
