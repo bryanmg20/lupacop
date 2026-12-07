@@ -12,7 +12,7 @@ def _test_settings(**overrides) -> Settings:
     defaults = {
         "gcp_project_id": "lupacop-data",
         "gcp_region": "us-central1",
-        "gemini_model": "gemini-2.5-flash",
+        "gemini_model": "gemini-flash-lite-latest",
         "cors_origins": ["https://lupacop.com"],
         "rate_limit_requests": 10,
         "rate_limit_window_seconds": 60,

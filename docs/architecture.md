@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the architectural decisions behind **LupaCop** and explains how data flows through the **Google Cloud (BigQuery + Cloud Storage + dbt) ELT** pipeline implemented across Phases 1 and 2.
+This document describes the architectural decisions behind **LupaCop** and explains how data flows through the **Google Cloud (BigQuery + Cloud Storage + dbt) ELT** pipeline (Phases 1–2) and the **Hybrid RAG + Safe Text-to-SQL + FastAPI** backend (Phase 4).
 
 ---
 
@@ -26,8 +26,18 @@ SECOP II Socrata API
                  gold.contracts (incremental merge OBT · partitioned: signing_date MONTH
                                  clustered: department, entity_name, provider_document)
                                    │
-                                   ▼  (Phase 4–5 — upcoming)
-           FastAPI (Cloud Run): Hybrid RAG (VECTOR_SEARCH) + Safe Text-to-SQL → LupaCop Web
+                    ┌──────────────┴──────────────┐
+                    ▼ (src/embeddings/)           │
+      gold.contract_embeddings                    │
+      (384-dim e5-small + IVF VECTOR INDEX)       │
+                    └──────────────┬──────────────┘
+                                   ▼  Phase 4 — Active
+            FastAPI (`api/`): Gemini Flash Hybrid Router
+            ├── search_contracts_semantic (VECTOR_SEARCH)
+            └── run_analytics_sql (sqlglot + BigQuery guardrails)
+                                   │
+                                   ▼  (Phase 5 — upcoming)
+                              LupaCop Web App
 ```
 
 ### dbt Lineage Graph
@@ -80,7 +90,19 @@ All SQL transformations and quality checks live under [`dbt/`](../dbt/) targetin
 
 ---
 
-## 4. How to Add a New SECOP II Source
+## 4. Hybrid RAG, Safe Text-to-SQL & FastAPI Backend (Phase 4)
+
+- **Incremental Embeddings (`src/embeddings/`):**
+  - [`src/embeddings/model.py`](../src/embeddings/model.py): wraps `fastembed` (`intfloat/multilingual-e5-small`, 384-dim, mean pooling, L2 normalized) with E5 `passage: ` / `query: ` prefixes and length-sorted batching (`batch_size=16`) to minimize ONNX padding overhead.
+  - [`src/embeddings/bigquery.py`](../src/embeddings/bigquery.py) & [`pipeline.py`](../src/embeddings/pipeline.py): selects unembedded or updated rows via `LEFT JOIN` anti-join + `ingested_at > embedded_at` watermark, merges chunks via temporary staging tables into `gold.contract_embeddings` (monthly partitioned by `signing_date`, clustered by `department`), and creates `idx_contract_embeddings_ivf` (`IVF`, `COSINE`).
+- **Semantic Search (`src/search/semantic.py`):** normalizes Spanish department filters (including Bogotá D.C. aliases), pushes `department` and `signing_date` partition filters into BigQuery `VECTOR_SEARCH`, joins `gold.contracts` for full metadata + `process_url`, and enforces `maximum_bytes_billed = 500 MiB`.
+- **Safe Text-to-SQL (`src/search/schema_prompt.py`, `sql_guard.py`, `text_to_sql.py`):** builds a schema + convention prompt directly from [`dbt/models/marts/schema.yml`](../dbt/models/marts/schema.yml), parses candidate SQL with `sqlglot` (`read="bigquery"`), rejects any non-`SELECT`/DDL/DML or unauthorized table (`raw.*`, `clean.*`, `INFORMATION_SCHEMA`), clamps `LIMIT <= 100`, and executes with a `500 MiB` scan cap.
+- **Gemini Flash Hybrid Router (`src/router/`):** [`agent.py`](../src/router/agent.py) orchestrates Gemini tool calling (`search_contracts_semantic` and `run_analytics_sql`) with bounded turns, SQL self-correction retries, deduplicated SECOP II `SourceReference` extraction, and deterministic chart inference (`bar`, `line`, `table`) in [`charts.py`](../src/router/charts.py).
+- **FastAPI & Cloud Run Container (`api/`):** [`api/main.py`](../api/main.py) preloads `fastembed` during FastAPI lifespan startup and exposes `GET /health` and per-IP rate-limited `POST /ask` with CORS. [`api/Dockerfile`](../api/Dockerfile) uses an isolated `api/requirements.txt`, pre-bakes ONNX weights at image build time, and excludes `dbt/` and `src/raw/`. See [`docs/eval_mvp.md`](eval_mvp.md) for measured benchmark metrics.
+
+---
+
+## 5. How to Add a New SECOP II Source
 
 1. Add the dataset URL env var to `.env` and `.env.example` (e.g., `API_SECOPII_PROCESSES`).
 2. Register a new `SourceConfig` entry in [`src/raw/sources.py`](../src/raw/sources.py).
@@ -89,7 +111,7 @@ All SQL transformations and quality checks live under [`dbt/`](../dbt/) targetin
 
 ---
 
-## 5. Key Trade-offs
+## 6. Key Trade-offs
 
 | Decision | Benefit | Trade-off |
 |----------|---------|-----------|
@@ -98,9 +120,11 @@ All SQL transformations and quality checks live under [`dbt/`](../dbt/) targetin
 | OBT first in `gold.contracts` vs. Star Schema | Zero `JOIN` overhead in BigQuery, simpler & higher-accuracy Text-to-SQL for single-source `contracts` | Must evolve into grain-separated fact/dimension tables when adding Processes & Amendments in Phase 5 to prevent fan-out |
 | `error` vs. `warn` dbt test severities | Hard-stops duplicates/null keys while monitoring known SECOP II upstream anomalies without breaking daily runs | Requires periodic review of `WARN` counts to detect new upstream drift |
 | GCS JSON checkpoints | Persistent in cloud containers, instant, avoids BigQuery DML | Adds Cloud Storage alongside BigQuery |
+| Local `fastembed` ONNX vs. Vertex AI Embeddings API | \$0 embedding cost, zero network latency on `/ask` queries, baked into Docker image | Initial historical backfill over `275,100` rows takes hours on CPU (mitigated by incremental chunking) |
+| `sqlglot` AST allowlisting on `gold.contracts` | Deterministic protection against DDL/DML and cross-dataset leaks before hitting BigQuery | Complex multi-table joins require updating the allowlist once Phase 5 adds Processes & Amendments |
 
 ---
 
-## 6. Legacy Reference (`v0.1.1` PostgreSQL ETL)
+## 7. Legacy Reference (`v0.1.1` PostgreSQL ETL)
 
 Prior to Phase 1, the pipeline ran `SECOP II API → pandas transforms → PostgreSQL 15 Star Schema → FastAPI v0.1` on a DigitalOcean Droplet. That code was retired in Phase 2 (`#46`) and remains permanently archived at git tag [`v0.1.1`](https://github.com/bryanmg20/lupacop/releases/tag/v0.1.1).

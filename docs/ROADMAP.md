@@ -20,7 +20,7 @@ Take the project from the initial PostgreSQL ETL (**v0.1.0**) to a **v1.0.0** (w
 | **BigQuery + Cloud Storage (GCS)** — raw ELT layer & checkpoints | Adopted | 1 |
 | **dbt (`dbt-bigquery`)** — staging → marts & data quality tests | Adopted | 2 |
 | **Orchestration** (Airflow or Cloud Run Jobs + Scheduler) | New | 3 |
-| **Hybrid RAG & Text-to-SQL** (BigQuery `VECTOR_SEARCH` + Gemini + FastAPI) | New | 4 |
+| **Hybrid RAG & Text-to-SQL** (BigQuery `VECTOR_SEARCH` + `fastembed` + Gemini + `sqlglot` + FastAPI) | Adopted | 4 |
 | **Web frontend + dynamic charts** (Cloud Run + Vercel / Cloudflare Pages) | New | 5 |
 | **PySpark** (optional comparison / large-scale processing) | Optional / Later | Later |
 
@@ -106,26 +106,26 @@ More datasets are added only when they answer a new user question (see *Later*).
 
 **I should be able to explain:** incremental models, why staging is separate from marts, OBT vs. star schema trade-offs in BigQuery, and what each data quality test catches.
 
-### Phase 3 — Orchestration & Automation
+### Phase 3 — Orchestration & Automation *(Next up after Phase 4 MVP)*
 **Technologies:** Apache Airflow (or lightweight Cloud Run Jobs + Cloud Scheduler — decide when starting based on cost/complexity).
 
-- Automated scheduled ELT runs (extract → BigQuery raw → dbt build → quality checks)
+- Automated scheduled ELT runs (extract → BigQuery raw → dbt build → incremental embeddings → quality checks)
 - Retries, failure alerts, and safe backfills
 - Budget alerts and cost guardrails (`maximum_bytes_billed`) enforced from day 1
 
 **I should be able to explain:** what happens when a task fails, how to backfill without duplicates, and trade-offs between Airflow and serverless scheduling.
 
-### Phase 4 — Hybrid RAG + Text-to-SQL Backend · `v0.2.0` (MVP)
-**Technologies:** BigQuery `VECTOR_SEARCH`, Gemini API / Vertex AI embeddings, FastAPI (Cloud Run).
+### Phase 4 — Hybrid RAG + Text-to-SQL Backend ✅
+**Technologies:** `fastembed` (`intfloat/multilingual-e5-small` ONNX), BigQuery `VECTOR_SEARCH` + `IVF` index, `sqlglot` AST guardrails, Gemini Flash (`gemini-flash-lite-latest`), FastAPI + Docker (`Cloud Run`-ready).
 
-- Incremental embeddings over contract descriptions/objects stored in BigQuery
-- Hybrid query router in FastAPI combining:
-  - Semantic search (`VECTOR_SEARCH` + metadata filters) for open-ended queries
-  - Controlled read-only Text-to-SQL (`maximum_bytes_billed`, row limits, read-only credentials) for aggregations, rankings, and time series
-- Structured responses returning narrative answer, verifiable SECOP II references, downloadable tabular data, and chart specifications
-- Evaluation set of 10–15 real procurement questions before scaling to additional APIs
+- Incremental 384-dim embeddings pipeline (`src/embeddings/`) over `gold.contracts.search_text` into partitioned/clustered `gold.contract_embeddings` + `idx_contract_embeddings_ivf` (`IVF / COSINE`, `ACTIVE`) (`#56`)
+- Semantic search (`src/search/semantic.py`) via BigQuery `VECTOR_SEARCH` with normalized `department` and `signing_date` partition pushdown (`#57`)
+- Safe read-only Text-to-SQL (`src/search/sql_guard.py`, `schema_prompt.py`, `text_to_sql.py`) enforcing `sqlglot` AST checks over `gold.contracts` only, `LIMIT <= 100`, and `maximum_bytes_billed = 500 MiB` (`#58`)
+- Gemini Flash hybrid tool-calling router (`src/router/`) with bounded SQL self-correction retries, deterministic chart specs (`bar`/`line`/`table`), and grounded SECOP II sources (`#59`)
+- FastAPI backend (`api/`: `GET /health`, rate-limited `POST /ask`, CORS) + isolated `api/Dockerfile` with pre-downloaded ONNX weights (`#60`)
+- Verified 12-question Spanish procurement benchmark (`12/12` pass, `100%` route accuracy, `100%` grounding, `35` verifiable `process_url` links, `11.2 s` median latency, `10 MiB` per SQL query) documented in [`docs/eval_mvp.md`](eval_mvp.md) (`#61`)
 
-**I should be able to explain:** why pure vector RAG fails on aggregations, how hybrid RAG + Text-to-SQL works, and how to prevent SQL cost spikes and hallucinations.
+**I should be able to explain:** why pure vector RAG fails on aggregations, how hybrid RAG + Text-to-SQL works, and how we prevent SQL cost spikes and hallucinations (answered in [`docs/eval_mvp.md`](eval_mvp.md)).
 
 ### Phase 5 — Final Product (`LupaCop`) & Multi-Source Expansion · `v1.0.0`
 **Technologies:** Web frontend (Vercel / Cloudflare Pages), FastAPI on Cloud Run, custom domain (e.g. `lupacop.com`).
@@ -180,10 +180,21 @@ More datasets are added only when they answer a new user question (see *Later*).
 | 2026-12-07 | 2 | Materialized `gold.contracts` as an incremental `MERGE` OBT partitioned monthly by `signing_date` and clustered by `department`, `entity_name`, `provider_document`, excluding PII/banking fields | Minimizes BigQuery scan costs (`5.2 MiB` incremental re-runs), keeps Text-to-SQL simple and safe, and prepares `search_text` for Phase 4 RAG |
 | 2026-12-07 | 2 | Separated dbt quality tests into `severity: error` (duplicates, null keys) vs. `severity: warn` (known SECOP II source anomalies) and ran `dbt deps` + `dbt parse` in CI without GCP credentials | Blocks real pipeline defects while monitoring upstream data drift without breaking PRs or daily builds |
 | 2026-12-07 | 2 | Retired legacy PostgreSQL/pandas/FastAPI v0.1 code, Docker Postgres service, and old assets (`#46`) | Keeps repo focused on the active BigQuery + GCS + dbt stack while preserving v0.1 in git tag `v0.1.1` |
+| 2026-12-07 | 4 | Prioritized Phase 4 backend MVP before Phase 3 orchestration | Validates end-to-end user value (RAG + Text-to-SQL API) over the already-populated BigQuery `gold` layer before automating scheduled runs |
+| 2026-12-07 | 4 | Generated 384-dim Spanish embeddings locally via `fastembed` (`intfloat/multilingual-e5-small` ONNX) with length-sorted `batch_size=16` | Zero embedding API cost (\$0), multilingual accuracy with `passage:`/`query:` prefixes, and ~3.8x faster CPU throughput (~21 rows/s pure inference) |
+| 2026-12-07 | 4 | Enforced `sqlglot` AST allowlisting strictly on `lupacop-data.gold.contracts` + `LIMIT <= 100` + `maximum_bytes_billed = 500 MiB` | Prevents DDL/DML injection, unauthorized table scans (`raw`/`clean`/`INFORMATION_SCHEMA`), and accidental BigQuery cost spikes |
+| 2026-12-07 | 4 | Used Gemini Flash (`gemini-flash-lite-latest`) tool calling + isolated `api/Dockerfile` pre-caching ONNX weights (excluding `dbt` & `src/raw`) | Fast low-cost routing (~11.2 s median end-to-end, no 503 bottlenecks) and lean Cloud Run container cold starts |
 
 ## 8. Changelog
 
 ### [Unreleased]
+- **Phase 4 completed** (Hybrid RAG + Safe Text-to-SQL + FastAPI backend):
+  - Built incremental embeddings pipeline (`src/embeddings/`) generating 384-dim `intfloat/multilingual-e5-small` vectors into partitioned/clustered `gold.contract_embeddings` with `IVF/COSINE` `VECTOR INDEX` (`#56`).
+  - Built BigQuery `VECTOR_SEARCH` semantic search (`src/search/semantic.py`) with department canonicalization and `signing_date` partition pruning (`#57`).
+  - Built Safe Text-to-SQL engine (`src/search/schema_prompt.py`, `sql_guard.py`, `text_to_sql.py`) using `dbt/models/marts/schema.yml` + `sqlglot` AST validation + `500 MiB` scan cap (`#58`).
+  - Built Gemini Flash hybrid query router (`src/router/`) with tool calling, SQL self-correction retries, and deterministic chart spec inference (`#59`).
+  - Built FastAPI service (`api/`: `/health`, rate-limited `/ask`, CORS) and isolated Cloud Run `api/Dockerfile` (`#60`).
+  - Evaluated 12 real Spanish procurement questions (`scripts/eval_mvp.py`: `12/12` pass, `100%` route & grounding accuracy, `11.2 s` median latency, `10 MiB` per SQL query) and documented results in `docs/eval_mvp.md` (`#61`).
 - **Phase 2 completed** (`dbt-bigquery` `raw` → `clean` → `gold` + CI + legacy retirement):
   - Initialized `dbt/` (`dbt-core==1.12.8`, `dbt-bigquery==1.12.5`, `dbt_utils==1.4.2`), created `clean` and `gold` datasets in `lupacop-data` (`us-central1`), and declared `raw` sources with freshness checks (`#41`).
   - Built `clean.stg_contracts` view with 6 reusable cleaning macros, 96 extracted JSON fields (`99` columns), `QUALIFY` deduplication (`276,100` → `275,100` unique rows), and unit test (`#42`).

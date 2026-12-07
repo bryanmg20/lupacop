@@ -7,6 +7,8 @@
 ![BigQuery](https://img.shields.io/badge/Google_BigQuery-ELT-4285F4?logo=googlebigquery&logoColor=white)
 ![Cloud Storage](https://img.shields.io/badge/Cloud_Storage-Checkpoints-4285F4?logo=googlecloudstorage&logoColor=white)
 ![dbt](https://img.shields.io/badge/dbt-BigQuery-FF694B?logo=dbt&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.165-009688?logo=fastapi&logoColor=white)
+![Gemini](https://img.shields.io/badge/Gemini-Flash_Router-8E75B2?logo=googlegemini&logoColor=white)
 ![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-CI-2088FF?logo=githubactions&logoColor=white)
 
 </p>
@@ -47,7 +49,12 @@ flowchart LR
     - `raw.contracts`: `276,100` rows (`519.68 MiB`) → `clean.stg_contracts`: `275,100` unique rows (`0` duplicates, `0 MiB` view) → `gold.contracts`: `275,100` rows (`486.70 MiB`, total logical storage `0.983 GiB / 10 GiB` free tier).
     - Incremental re-run (`dbt run --select contracts`): `MERGE (0.0 rows, 5.2 MiB processed)` (~99% scan reduction).
     - Data quality & unit tests (`dbt test`): `PASS=22 WARN=5 ERROR=0 TOTAL=27` (`0` critical failures; 5 `warn` checks surfacing known SECOP II source anomalies).
-- **Next up (Phase 3):** Automated scheduled ELT orchestration & cost guardrails (`extract → BigQuery raw → dbt build`).
+- **Phase 4 (Done — Backend MVP):** Hybrid RAG + Safe Text-to-SQL + FastAPI backend (`#56`–`#61`):
+  - Incremental `fastembed` (`intfloat/multilingual-e5-small`, 384-dim) embeddings pipeline into partitioned/clustered `gold.contract_embeddings` with `ACTIVE` BigQuery `VECTOR INDEX` (`IVF / COSINE`).
+  - BigQuery `VECTOR_SEARCH` semantic search (`src/search/semantic.py`) with normalized `department` and `signing_date` partition pushdown, paired with `sqlglot`-guarded Text-to-SQL (`src/search/sql_guard.py`) strictly over `gold.contracts` (`LIMIT <= 100`, `500 MiB` scan cap).
+  - Gemini Flash hybrid tool-calling router (`src/router/`), FastAPI service (`api/`: `GET /health`, rate-limited `POST /ask`), and Cloud Run `api/Dockerfile` with pre-downloaded ONNX weights.
+  - **Measured Phase 4 evaluation ([docs/eval_mvp.md](docs/eval_mvp.md)):** `12 / 12` (`100%`) pass rate across semantic, ranking, aggregation, time-series, entity lookup, hybrid, general, and injection-defense prompts; `100%` route accuracy & grounding; `35` verifiable SECOP II URLs; `11.2 s` median latency; `10.0 MiB` billed per analytical SQL query.
+- **Next up (Phase 3 & Phase 5):** Automated scheduled ELT + embeddings orchestration (`Phase 3`) and public LupaCop web frontend + multi-source expansion (`Phase 5`).
 
 ---
 
@@ -110,7 +117,24 @@ dbt docs generate          # builds catalog.json + lineage graph (run `dbt docs 
 
 See [dbt/README.md](dbt/README.md) for layer conventions, cost guardrails (`maximum_bytes_billed`), and CI details.
 
-### 5. Lint, Format, and Tests
+### 5. Run the FastAPI Backend & Swagger UI
+
+Set `GEMINI_API_KEY` in `.env` and start the API locally:
+
+```bash
+uvicorn api.main:app --reload --port 8080
+```
+
+Open Swagger UI at `http://localhost:8080/docs`, or build and run the isolated Cloud Run Docker image (excludes `dbt/` and `src/raw/`):
+
+```bash
+docker build -f api/Dockerfile -t lupacop-api:local .
+docker run --rm -p 8080:8080 -e GCP_PROJECT_ID=lupacop-data -e GEMINI_API_KEY="$GEMINI_API_KEY" lupacop-api:local
+```
+
+See [api/README.md](api/README.md) for endpoint details and `gcloud run deploy` instructions.
+
+### 6. Lint, Format, and Tests
 
 ```bash
 ruff check .
@@ -133,6 +157,8 @@ pre-commit install
 - [Data Dictionary](docs/data_dictionary.md) — BigQuery `raw`, `clean`, and `gold` schemas
 - [Backfill & Validation Metrics](docs/backfill_metrics.md) — Measured storage, throughput, and full-history cost projection
 - [Data Quality Report](docs/data-quality.md) — Known SECOP II source anomalies and test coverage
+- [Phase 4 MVP Evaluation](docs/eval_mvp.md) — 12-question live RAG + Text-to-SQL benchmark metrics and architecture Q&A
+- [API & Docker Guide](api/README.md) — Local FastAPI Swagger UI, Docker build, and Cloud Run deployment
 - [dbt Setup & Commands](dbt/README.md) — Local dbt configuration, profiles, and CI validation
 
 ---
