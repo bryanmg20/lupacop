@@ -1,0 +1,142 @@
+version: 2
+
+models:
+  - name: contracts
+    description: >
+      Analytical One Big Table (OBT) mart for SECOP II electronic contracts in the gold dataset.
+      Materialized as an incremental merge table partitioned monthly by signing_date and clustered
+      by department, entity_name, and provider_document for low-cost BI, Text-to-SQL, and Phase 4
+      RAG vector search. Excludes sensitive banking/personal fields retained only in clean.
+    columns:
+      - name: record_id
+        description: "Primary key and incremental merge key (SECOP II id_contrato)."
+      - name: contract_id
+        description: "Cleaned SECOP II contract identifier."
+      - name: process_id
+        description: "SECOP II procurement process identifier."
+      - name: contract_reference
+        description: "Entity-assigned contract reference number."
+      - name: main_category_code
+        description: "UNSPSC main procurement category code."
+      - name: process_url
+        description: "Canonical public SECOP II URL for source traceability."
+      - name: entity_id
+        description: "SECOP II public entity code."
+      - name: entity_nit
+        description: "Public entity NIT."
+      - name: entity_name
+        description: "Normalized uppercase name of the contracting public entity (clustering column)."
+      - name: entity_order
+        description: "Administrative order of the entity (NACIONAL, TERRITORIAL, etc.)."
+      - name: entity_branch
+        description: "Government branch of the entity."
+      - name: entity_sector
+        description: "Public sector classification."
+      - name: is_centralized_entity
+        description: "True if the entity is centralized, false if decentralized."
+      - name: department
+        description: "Normalized uppercase Colombian department name (clustering column)."
+      - name: city
+        description: "Normalized uppercase city/municipality name."
+      - name: provider_id
+        description: "SECOP II awarded supplier code."
+      - name: provider_document
+        description: "Awarded supplier NIT or ID document (clustering column)."
+      - name: provider_document_type
+        description: "Document type of the awarded supplier."
+      - name: provider_name
+        description: "Normalized uppercase name of the awarded supplier."
+      - name: is_pyme
+        description: "True if the supplier is classified as an SME (PYME)."
+      - name: is_group
+        description: "True if the supplier is a consortium or temporary union."
+      - name: contract_state
+        description: "Normalized uppercase contract status."
+      - name: contract_type
+        description: "Normalized uppercase contract type."
+      - name: contracting_modality
+        description: "Normalized uppercase procurement modality."
+      - name: modality_justification
+        description: "Legal justification for the procurement modality."
+      - name: resource_origin
+        description: "Origin of contract funding."
+      - name: expense_destination
+        description: "Expense destination (FUNCIONAMIENTO, INVERSION, etc.)."
+      - name: contract_duration_raw
+        description: "Original duration text from SECOP II."
+      - name: contract_object
+        description: "Contract object/purpose in original Spanish casing for RAG."
+      - name: process_description
+        description: "Procurement process description in original Spanish casing for RAG."
+      - name: signing_date
+        description: "Contract signing date (monthly BigQuery partition column)."
+      - name: start_date
+        description: "Contract execution start date."
+      - name: end_date
+        description: "Contract execution end date."
+      - name: last_update_date
+        description: "Last update date reported by SECOP II."
+      - name: liquidation_start_date
+        description: "Liquidation start date."
+      - name: liquidation_end_date
+        description: "Liquidation end date."
+      - name: contract_value
+        description: "Total contract value in COP."
+      - name: paid_value
+        description: "Total amount paid in COP."
+      - name: advance_payment_value
+        description: "Advance payment value in COP."
+      - name: pending_payment_value
+        description: "Pending payment balance in COP."
+      - name: invoiced_value
+        description: "Total invoiced value in COP."
+      - name: amortized_value
+        description: "Total amortized value in COP."
+      - name: pending_amortization_value
+        description: "Pending amortization value in COP."
+      - name: pending_execution_value
+        description: "Pending execution value in COP."
+      - name: additional_days
+        description: "Days added via contract extensions."
+      - name: pgn_budget_value
+        description: "Funding from Presupuesto General de la Nación (PGN) in COP."
+      - name: sgp_budget_value
+        description: "Funding from Sistema General de Participaciones (SGP) in COP."
+      - name: sgr_budget_value
+        description: "Funding from Sistema General de Regalías (SGR) in COP."
+      - name: own_resources_value
+        description: "Funding from entity own resources in COP."
+      - name: local_own_resources_value
+        description: "Funding from local government own resources in COP."
+      - name: credit_resources_value
+        description: "Funding from credit resources in COP."
+      - name: can_be_extended
+        description: "True if the contract can be extended."
+      - name: allows_advance_payment
+        description: "True if advance payment is enabled."
+      - name: has_liquidation
+        description: "True if the contract requires liquidation."
+      - name: has_environmental_obligation
+        description: "True if environmental obligations apply."
+      - name: has_post_consumer_obligations
+        description: "True if post-consumer obligations apply."
+      - name: has_reversion
+        description: "True if reversion clauses apply."
+      - name: is_post_conflict
+        description: "True if the contract is tagged as post-conflict."
+      - name: uses_standard_documents
+        description: "True if standard procurement documents were used."
+      - name: signing_year
+        description: "Derived calendar year extracted from signing_date."
+      - name: signing_month
+        description: "Derived first day of signing month (DATE_TRUNC(signing_date, MONTH))."
+      - name: contract_duration_days
+        description: "Derived duration in days (end_date - start_date) when end_date >= start_date; NULL otherwise."
+      - name: payment_progress_pct
+        description: "Derived percentage of contract_value paid (ROUND(paid_value / contract_value * 100, 2)) when contract_value > 0."
+      - name: search_text
+        description: "Unified clean text combining entity, department, contract type, object, and non-duplicate process description for Phase 4 RAG embeddings."
+      - name: ingested_at
+        description: "UTC timestamp when the latest raw version was ingested (incremental watermark)."
+      - name: run_id
+        description: "Pipeline run UUID that produced this record version."
