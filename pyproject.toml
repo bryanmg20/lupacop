@@ -1,6 +1,6 @@
 [project]
-name = "secop2-etl-pipeline"
-version = "0.1.0"
+name = "lupacop"
+version = "0.1.1"
 requires-python = ">=3.12"
 
 [tool.ruff]

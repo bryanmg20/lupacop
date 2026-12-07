@@ -5,20 +5,17 @@ env/
 .env
 
 data/
-# Checkpoints de Jupyter
 .ipynb_checkpoints/
 
-dashboard/*.pbix
-
 logs/
-
-offset.txt
 
 # Python
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
+.pytest_cache/
+.ruff_cache/
 
 # IDEs
 .vscode/

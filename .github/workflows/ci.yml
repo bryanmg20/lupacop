@@ -14,29 +14,6 @@ jobs:
     name: lint-and-test
     runs-on: ubuntu-latest
 
-    services:
-      postgres:
-        image: postgres:15
-        env:
-          POSTGRES_DB: secop2_test
-          POSTGRES_USER: ci
-          POSTGRES_PASSWORD: ci
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U ci"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-
-    env:
-      DB_HOST: localhost
-      DB_PORT: "5432"
-      DB_NAME: secop2_test
-      DB_USER: ci
-      DB_PASSWORD: ci
-      PGPASSWORD: ci
-
     steps:
       - uses: actions/checkout@v4
 
@@ -54,11 +31,6 @@ jobs:
 
       - name: Format check (ruff)
         run: ruff format --check .
-
-      - name: Create schema and seed test data
-        run: |
-          psql -h localhost -U ci -d secop2_test -v ON_ERROR_STOP=1 -f sql/schema.sql
-          psql -h localhost -U ci -d secop2_test -v ON_ERROR_STOP=1 -f tests/fixtures/seed.sql
 
       - name: Run tests
         run: pytest -q

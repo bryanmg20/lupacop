@@ -6,7 +6,7 @@
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![BigQuery](https://img.shields.io/badge/Google_BigQuery-ELT-4285F4?logo=googlebigquery&logoColor=white)
 ![Cloud Storage](https://img.shields.io/badge/Cloud_Storage-Checkpoints-4285F4?logo=googlecloudstorage&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.165-009688?logo=fastapi&logoColor=white)
+![dbt](https://img.shields.io/badge/dbt-BigQuery-FF694B?logo=dbt&logoColor=white)
 ![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-CI-2088FF?logo=githubactions&logoColor=white)
 
 </p>
@@ -87,9 +87,7 @@ python -m src.raw.pipeline --source contracts --mode incremental --page-size 500
 ```bash
 ruff check .
 ruff format --check .
-pytest tests/test_extract.py tests/test_main.py tests/test_soql.py \
-       tests/test_bigquery_raw.py tests/test_ingestion_runs.py \
-       tests/test_raw_state.py tests/test_raw_pipeline.py
+pytest
 ```
 
 Pre-commit hooks:
@@ -110,29 +108,4 @@ pre-commit install
 
 ---
 
-## Legacy FastAPI & PostgreSQL ETL (`v0.1.x`)
-
-The original PostgreSQL Star Schema ETL (`main.py`, `database.py`, `src/transform/`, `src/load/`) and FastAPI endpoints (`api/`) remain in the repository until Phase 2 (`dbt-bigquery`) replaces them (and are permanently archived at tag `v0.1.1`).
-
-![Top providers](assets/api/top-providers.png)
-
-![Information of one provider](assets/api/id-provider.png)
-
-<details>
-<summary>Legacy FastAPI endpoints (v0.1.x)</summary>
-
-| Group | Endpoint | Description |
-|-------|----------|-------------|
-| General | `GET /health` | API and database health check |
-| General | `GET /stats` | General metrics of the loaded data |
-| Contracts | `GET /contracts/` | List contracts (paginated) |
-| Contracts | `GET /contracts/search?q=` | Free-text search |
-| Contracts | `GET /contracts/filter` | Filter by state, type, method, year, department, value range… |
-| Contracts | `GET /contracts/{id_contract}` | Contract detail |
-| Contracts | `GET /contracts/entity/{nit_entity}` | Contracts of an entity |
-| Contracts | `GET /contracts/provider/{nit_cc_provider}` | Contracts of a provider |
-| Rankings | `GET /contracts/top-providers`, `/top-entities`, `/by-department`, `/by-year` | Aggregated rankings |
-| Actors | `GET /search/entity`, `GET /search/provider` | Search entities and providers |
-| Actors | `GET /entity/{id_entity}`, `GET /provider/{id_provider}` | Entity / provider profile |
-
-</details>
+> **Legacy PostgreSQL ETL & FastAPI (`v0.1.1`):** The original PostgreSQL Star Schema pipeline and FastAPI v0.1 endpoints were retired in Phase 2 and remain permanently archived at git tag [`v0.1.1`](https://github.com/bryanmg20/lupacop/releases/tag/v0.1.1).
