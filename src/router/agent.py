@@ -18,7 +18,7 @@ from src.search.text_to_sql import run_analytics_sql
 
 logger = get_logger(__name__)
 
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-flash-lite-latest"
 
 
 def get_genai_client() -> genai.Client:

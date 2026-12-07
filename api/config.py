@@ -24,7 +24,7 @@ class Settings:
 
     gcp_project_id: str = "lupacop-data"
     gcp_region: str = "us-central1"
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-flash-lite-latest"
     cors_origins: list[str] = field(default_factory=lambda: ["*"])
     rate_limit_requests: int = 30
     rate_limit_window_seconds: int = 60
@@ -36,7 +36,7 @@ class Settings:
         return cls(
             gcp_project_id=os.getenv("GCP_PROJECT_ID", "lupacop-data"),
             gcp_region=os.getenv("GCP_REGION", "us-central1"),
-            gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+            gemini_model=os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest"),
             cors_origins=_parse_cors_origins(os.getenv("CORS_ORIGINS")),
             rate_limit_requests=int(os.getenv("RATE_LIMIT_REQUESTS", "30")),
             rate_limit_window_seconds=int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "60")),
