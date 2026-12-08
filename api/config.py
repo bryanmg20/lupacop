@@ -6,6 +6,16 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+def _clean_env(name: str, default: str = "") -> str:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    cleaned = raw.strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in {'"', "'"}:
+        cleaned = cleaned[1:-1].strip()
+    return cleaned or default
+
+
 def _parse_bool(value: str | None, default: bool = True) -> bool:
     if value is None:
         return default
@@ -34,12 +44,12 @@ class Settings:
     @classmethod
     def from_env(cls) -> "Settings":
         return cls(
-            gcp_project_id=os.getenv("GCP_PROJECT_ID", "lupacop-data"),
-            gcp_region=os.getenv("GCP_REGION", "us-central1"),
-            gemini_model=os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest"),
-            cors_origins=_parse_cors_origins(os.getenv("CORS_ORIGINS")),
-            rate_limit_requests=int(os.getenv("RATE_LIMIT_REQUESTS", "30")),
-            rate_limit_window_seconds=int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "60")),
-            fastembed_cache_path=os.getenv("FASTEMBED_CACHE_PATH") or None,
-            preload_embedding_model=_parse_bool(os.getenv("PRELOAD_EMBEDDING_MODEL"), default=True),
+            gcp_project_id=_clean_env("GCP_PROJECT_ID", "lupacop-data"),
+            gcp_region=_clean_env("GCP_REGION", "us-central1"),
+            gemini_model=_clean_env("GEMINI_MODEL", "gemini-flash-lite-latest"),
+            cors_origins=_parse_cors_origins(_clean_env("CORS_ORIGINS", "*")),
+            rate_limit_requests=int(_clean_env("RATE_LIMIT_REQUESTS", "30")),
+            rate_limit_window_seconds=int(_clean_env("RATE_LIMIT_WINDOW_SECONDS", "60")),
+            fastembed_cache_path=_clean_env("FASTEMBED_CACHE_PATH") or None,
+            preload_embedding_model=_parse_bool(_clean_env("PRELOAD_EMBEDDING_MODEL") or None, default=True),
         )

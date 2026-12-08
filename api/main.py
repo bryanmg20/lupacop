@@ -1,6 +1,8 @@
 import asyncio
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,6 +16,19 @@ from src.logger import get_logger
 from src.router.agent import HybridQueryRouter, get_genai_client
 
 logger = get_logger(__name__)
+
+_CONTRACTS_COUNT_TTL_SECONDS = 600.0
+
+
+def _fetch_contracts_count(bq_client: Any, project_id: str) -> int | None:
+    """Read row count from BigQuery table metadata (0 bytes billed)."""
+    try:
+        table = bq_client.get_table(f"{project_id}.gold.contracts")
+        num_rows = getattr(table, "num_rows", None)
+        return int(num_rows) if num_rows is not None else None
+    except Exception as exc:  # pragma: no cover - defensive metadata lookup
+        logger.debug("Could not fetch gold.contracts row count: %s", exc)
+        return None
 
 
 def create_app(
@@ -33,6 +48,9 @@ def create_app(
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         application.state.embedding_model = None
         application.state.router = router
+        application.state.bq_client = None
+        application.state.contracts_count = None
+        application.state.contracts_count_ts = 0.0
         application.state.startup_error = None
 
         if resolved_settings.preload_embedding_model and getattr(application.state, "router", None) is None:
@@ -51,6 +69,7 @@ def create_app(
             try:
                 genai_client = get_genai_client()
                 bq_client = get_bq_client(project_id=resolved_settings.gcp_project_id)
+                application.state.bq_client = bq_client
                 application.state.router = HybridQueryRouter(
                     genai_client=genai_client,
                     bq_client=bq_client,
@@ -88,13 +107,31 @@ def create_app(
     @application.get("/health", response_model=HealthResponse, tags=["Health"])
     async def health(request: Request) -> HealthResponse:
         model_loaded = getattr(request.app.state, "embedding_model", None) is not None
-        router_ready = getattr(request.app.state, "router", None) is not None
+        active_router = getattr(request.app.state, "router", None)
+        router_ready = active_router is not None
         startup_error = getattr(request.app.state, "startup_error", None)
+
+        contracts_count: int | None = getattr(request.app.state, "contracts_count", None)
+        last_ts: float = getattr(request.app.state, "contracts_count_ts", 0.0)
+        bq_client = getattr(request.app.state, "bq_client", None) or getattr(active_router, "bq_client", None)
+        now = time.monotonic()
+        if bq_client is not None and (contracts_count is None or (now - last_ts) >= _CONTRACTS_COUNT_TTL_SECONDS):
+            fetched = await asyncio.to_thread(
+                _fetch_contracts_count,
+                bq_client,
+                resolved_settings.gcp_project_id,
+            )
+            if fetched is not None:
+                contracts_count = fetched
+                request.app.state.contracts_count = fetched
+                request.app.state.contracts_count_ts = now
+
         return HealthResponse(
             status="ok" if router_ready else "degraded",
             model_loaded=model_loaded,
             embedding_model=DEFAULT_EMBEDDING_MODEL,
             router_ready=router_ready,
+            contracts_count=contracts_count,
             detail=startup_error,
         )
 

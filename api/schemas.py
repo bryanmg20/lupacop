@@ -18,6 +18,7 @@ class HealthResponse(BaseModel):
     model_loaded: bool
     embedding_model: str
     router_ready: bool
+    contracts_count: int | None = None
     detail: str | None = None
 
 

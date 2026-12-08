@@ -1,0 +1,408 @@
+@import 'tailwindcss';
+
+/*
+ * LupaCop design tokens — "editorial forense".
+ * Zinc base + a single amber accent (the auditor's highlighter).
+ * Colors use light-dark() keyed off `color-scheme`, which follows the
+ * <meta name="color-scheme"> override (see index.html + useColorScheme).
+ */
+:root {
+  color-scheme: light dark;
+
+  &:has(> head > meta[name='color-scheme'][content='dark']) {
+    color-scheme: dark;
+  }
+  &:has(> head > meta[name='color-scheme'][content='light']) {
+    color-scheme: light;
+  }
+}
+
+@custom-variant dark {
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not(:has(> head > meta[name='color-scheme'][content='light'])) *) {
+      @slot;
+    }
+  }
+  &:where(:root:has(> head > meta[name='color-scheme'][content='dark']) *) {
+    @slot;
+  }
+}
+
+@theme {
+  --font-sans: 'DM Sans Variable', 'DM Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
+
+  --color-canvas: light-dark(#fafafa, #09090b);
+  --color-surface: light-dark(#ffffff, #121215);
+  --color-surface-2: light-dark(#f4f4f5, #18181b);
+  --color-surface-3: light-dark(#e4e4e7, #27272a);
+  --color-line: light-dark(#e4e4e7, #27272a);
+  --color-line-strong: light-dark(#d4d4d8, #3f3f46);
+  --color-ink: light-dark(#09090b, #fafafa);
+  --color-ink-2: light-dark(#3f3f46, #d4d4d8);
+  --color-muted: light-dark(#52525b, #a1a1aa);
+  --color-subtle: light-dark(#71717a, #71717a);
+
+  --color-accent: light-dark(#b45309, #f59e0b);
+  --color-accent-strong: light-dark(#92400e, #fbbf24);
+  --color-accent-soft: light-dark(#fef3c7, #f59e0b1f);
+  --color-accent-ink: light-dark(#fffbeb, #0c0a09);
+  --color-highlight: light-dark(#fde68a, #f59e0b38);
+
+  --color-ok: light-dark(#047857, #34d399);
+  --color-ok-soft: light-dark(#d1fae5, #34d3991f);
+  --color-warn: light-dark(#b45309, #fbbf24);
+  --color-warn-soft: light-dark(#fef3c7, #fbbf241f);
+  --color-danger: light-dark(#b91c1c, #f87171);
+  --color-danger-soft: light-dark(#fee2e2, #f871711f);
+
+  /* Route identities */
+  --color-route-semantic: light-dark(#6d28d9, #a78bfa);
+  --color-route-sql: light-dark(#0369a1, #38bdf8);
+  --color-route-hybrid: light-dark(#b45309, #f59e0b);
+  --color-route-general: light-dark(#52525b, #a1a1aa);
+
+  /* Chart palette (amber first, then zinc-friendly hues) */
+  --color-chart-1: light-dark(#d97706, #f59e0b);
+  --color-chart-2: light-dark(#0284c7, #38bdf8);
+  --color-chart-3: light-dark(#7c3aed, #a78bfa);
+  --color-chart-4: light-dark(#059669, #34d399);
+  --color-chart-5: light-dark(#db2777, #f472b6);
+
+  --ease-lens: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --animate-lens-scan: lens-scan 2.4s var(--ease-lens) infinite;
+  --animate-pulse-dot: pulse-dot 1.8s ease-in-out infinite;
+  --animate-shimmer: shimmer 1.6s linear infinite;
+
+  @keyframes lens-scan {
+    0%,
+    100% {
+      transform: translate(-30%, -10%) scale(1);
+    }
+    50% {
+      transform: translate(30%, 10%) scale(1.08);
+    }
+  }
+  @keyframes pulse-dot {
+    0%,
+    100% {
+      box-shadow: 0 0 0 0 color-mix(in oklab, currentColor 45%, transparent);
+    }
+    50% {
+      box-shadow: 0 0 0 6px color-mix(in oklab, currentColor 0%, transparent);
+    }
+  }
+  @keyframes shimmer {
+    from {
+      background-position: -200% 0;
+    }
+    to {
+      background-position: 200% 0;
+    }
+  }
+}
+
+@layer base {
+  html {
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    scrollbar-gutter: stable;
+    accent-color: var(--color-accent);
+  }
+
+  body {
+    min-height: 100dvh;
+  }
+
+  ::selection {
+    background: var(--color-highlight);
+    color: var(--color-ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  button:not(:disabled),
+  [role='button']:not(:disabled) {
+    cursor: pointer;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+}
+
+@layer components {
+  .num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+  }
+
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--color-subtle);
+  }
+
+  .card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-line);
+    border-radius: 1rem;
+  }
+
+  /* Subtle editorial paper grid behind hero areas */
+  .paper-grid {
+    background-image:
+      linear-gradient(to right, color-mix(in oklab, var(--color-line) 70%, transparent) 1px, transparent 1px),
+      linear-gradient(to bottom, color-mix(in oklab, var(--color-line) 70%, transparent) 1px, transparent 1px);
+    background-size: 44px 44px;
+    mask-image: radial-gradient(ellipse 70% 60% at 50% 35%, #000 30%, transparent 75%);
+  }
+
+  .skeleton {
+    background: linear-gradient(
+      90deg,
+      var(--color-surface-2) 0%,
+      var(--color-surface-3) 50%,
+      var(--color-surface-2) 100%
+    );
+    background-size: 200% 100%;
+    animation: var(--animate-shimmer);
+    border-radius: 0.375rem;
+  }
+
+  .sr-only-live {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* Grounded Spanish Markdown answer */
+  .prose-answer {
+    font-size: 1.0625rem;
+    line-height: 1.75;
+    color: var(--color-ink-2);
+
+    & > * + * {
+      margin-top: 0.9em;
+    }
+    & h1,
+    & h2,
+    & h3 {
+      color: var(--color-ink);
+      font-weight: 650;
+      line-height: 1.3;
+      margin-top: 1.4em;
+    }
+    & h1 {
+      font-size: 1.35rem;
+    }
+    & h2 {
+      font-size: 1.2rem;
+    }
+    & h3 {
+      font-size: 1.05rem;
+    }
+    & strong {
+      color: var(--color-ink);
+      font-weight: 650;
+    }
+    & a {
+      color: var(--color-accent);
+      text-decoration: underline;
+      text-decoration-thickness: 1px;
+      text-underline-offset: 3px;
+      overflow-wrap: anywhere;
+      &:hover {
+        color: var(--color-accent-strong);
+      }
+    }
+    & ul,
+    & ol {
+      padding-left: 1.25em;
+    }
+    & ul {
+      list-style: disc;
+    }
+    & ol {
+      list-style: decimal;
+    }
+    & li + li {
+      margin-top: 0.35em;
+    }
+    & li::marker {
+      color: var(--color-subtle);
+    }
+    & code {
+      font-family: var(--font-mono);
+      font-size: 0.85em;
+      background: var(--color-surface-2);
+      border: 1px solid var(--color-line);
+      padding: 0.1em 0.35em;
+      border-radius: 0.3rem;
+    }
+    & blockquote {
+      border-left: 3px solid var(--color-accent);
+      padding-left: 1em;
+      color: var(--color-muted);
+    }
+    & table {
+      width: 100%;
+      font-size: 0.9rem;
+      border-collapse: collapse;
+    }
+    & th,
+    & td {
+      border-bottom: 1px solid var(--color-line);
+      padding: 0.45rem 0.6rem;
+      text-align: left;
+    }
+    & mark {
+      background: var(--color-highlight);
+      color: var(--color-ink);
+      padding: 0 0.15em;
+      border-radius: 0.2em;
+      font-family: var(--font-mono);
+      font-size: 0.92em;
+      font-variant-numeric: tabular-nums;
+    }
+  }
+
+  /* SQL highlighting tokens */
+  .sql-kw {
+    color: var(--color-route-sql);
+    font-weight: 600;
+  }
+  .sql-fn {
+    color: var(--color-route-semantic);
+  }
+  .sql-str {
+    color: var(--color-ok);
+  }
+  .sql-num {
+    color: var(--color-accent);
+  }
+  .sql-cmt {
+    color: var(--color-subtle);
+    font-style: italic;
+  }
+}
+
+/* Native <dialog> drawer (contract detail) */
+dialog.drawer {
+  margin: 0 0 0 auto;
+  height: 100dvh;
+  max-height: 100dvh;
+  width: min(34rem, 100vw);
+  max-width: 100vw;
+  border: 0;
+  border-left: 1px solid var(--color-line);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  padding: 0;
+  translate: 100% 0;
+  transition:
+    translate 0.35s var(--ease-lens),
+    overlay 0.35s allow-discrete,
+    display 0.35s allow-discrete;
+
+  &[open] {
+    translate: 0 0;
+  }
+  @starting-style {
+    &[open] {
+      translate: 100% 0;
+    }
+  }
+}
+dialog.drawer:modal {
+  overscroll-behavior: contain;
+}
+dialog.drawer::backdrop {
+  background: color-mix(in oklab, #09090b 45%, transparent);
+  backdrop-filter: blur(3px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+  opacity: 0;
+  transition:
+    opacity 0.35s,
+    overlay 0.35s allow-discrete,
+    display 0.35s allow-discrete;
+}
+dialog.drawer[open]::backdrop {
+  opacity: 1;
+}
+@starting-style {
+  dialog.drawer[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+/* SPA view transitions (home -> expediente) */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.28s;
+  animation-timing-function: var(--ease-lens);
+}
+::view-transition-group(search-box) {
+  animation-duration: 0.4s;
+  animation-timing-function: var(--ease-lens);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
+@media print {
+  :root {
+    color-scheme: light !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #09090b !important;
+  }
+  nav,
+  .no-print {
+    display: none !important;
+  }
+  .card {
+    border: 0 !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+    break-inside: auto !important;
+  }
+  .print-keep {
+    break-inside: avoid;
+  }
+}

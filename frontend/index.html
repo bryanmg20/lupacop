@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="es-CO">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        document.querySelector('meta[name="color-scheme"]').content =
+          localStorage.getItem('lupacop:color-scheme') ?? 'light dark'
+      } catch {}
+    </script>
+    <meta
+      name="description"
+      content="LupaCop: pregúntale en lenguaje natural a 275.100 contratos públicos de SECOP II. Respuestas verificables con gráficos, tablas y enlaces oficiales."
+    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>LupaCop · Lupa sobre la contratación pública</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
