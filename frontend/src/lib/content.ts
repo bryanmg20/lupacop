@@ -9,7 +9,7 @@ export interface ExamplePrompt {
   hint: string
 }
 
-/** Curated from the Phase 4 live benchmark (scripts/eval_mvp.py, 12/12 PASS). */
+/** Curated from the Phase 4 live benchmark (scripts/eval_mvp.py). */
 export const EXAMPLES: ExamplePrompt[] = [
   {
     category: 'contratos',
@@ -62,6 +62,12 @@ export const EXAMPLES: ExamplePrompt[] = [
   },
 ]
 
+export const EXAMPLE_GROUPS: { id: ExampleCategory; label: string }[] = [
+  { id: 'contratos', label: 'Buscar contratos' },
+  { id: 'cifras', label: 'Cifras y rankings' },
+  { id: 'combinadas', label: 'Las dos cosas' },
+]
+
 export const ROUTE_META: Record<Route, { label: string; short: string; description: string; color: string }> = {
   semantic: {
     label: 'Búsqueda semántica',
@@ -96,10 +102,6 @@ export const PROJECT_FACTS = {
   goldMiB: 486.7,
   goldColumns: 66,
   dbtTests: 27,
-  evalPass: 12,
-  evalTotal: 12,
-  verifiableUrls: 35,
-  analyticalMiB: 10,
   medianLatencyS: 11.2,
   bytesCapMiB: 500,
   sqlRowLimit: 100,

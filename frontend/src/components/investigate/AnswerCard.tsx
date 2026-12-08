@@ -60,9 +60,9 @@ export function AnswerCard({ answer }: { answer: string }) {
       aria-labelledby="answer-heading"
       className="card p-6 sm:p-8"
     >
-      <div className="mb-4 flex items-center justify-between gap-3 border-b border-line pb-3">
+      <div className="mb-4 flex items-center justify-between gap-3">
         <h2 id="answer-heading" className="eyebrow">
-          Respuesta generada por IA · Verifica con los datos oficiales
+          Respuesta
         </h2>
         <button
           type="button"
@@ -86,6 +86,10 @@ export function AnswerCard({ answer }: { answer: string }) {
           {answer}
         </Markdown>
       </div>
+
+      <p className="mt-6 border-t border-line pt-3 text-xs text-subtle">
+        Redactada con IA a partir de los datos de SECOP II. Revisa las cifras en los contratos y la tabla de abajo.
+      </p>
     </motion.article>
   )
 }

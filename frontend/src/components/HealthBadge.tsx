@@ -2,10 +2,10 @@ import { useHealth } from '../hooks/useHealth'
 import { API_DISPLAY } from '../lib/api'
 
 const STYLES = {
-  ok: { dot: 'bg-ok', label: 'API', text: 'text-muted' },
-  degraded: { dot: 'bg-warn', label: 'API degradada', text: 'text-warn' },
-  offline: { dot: 'bg-danger', label: 'API sin conexión', text: 'text-danger' },
-  checking: { dot: 'bg-subtle', label: 'API…', text: 'text-subtle' },
+  ok: { dot: 'bg-ok', label: 'En línea', text: 'text-muted' },
+  degraded: { dot: 'bg-warn', label: 'Con fallas', text: 'text-warn' },
+  offline: { dot: 'bg-danger', label: 'Sin conexión', text: 'text-danger' },
+  checking: { dot: 'bg-subtle', label: 'Conectando…', text: 'text-subtle' },
 } as const
 
 export function HealthBadge({ compact = false }: { compact?: boolean }) {
@@ -35,7 +35,7 @@ export function HealthBadge({ compact = false }: { compact?: boolean }) {
       onClick={refresh}
       title={detail}
       aria-label={`Estado del backend: ${s.label}. Clic para verificar de nuevo.`}
-      className={`inline-flex h-9 items-center gap-2 rounded-lg px-2.5 font-mono text-[11px] tracking-wide transition-colors hover:bg-surface-2 hover:text-ink ${s.text}`}
+      className={`inline-flex h-9 items-center gap-2 rounded-md px-2.5 text-xs transition-colors hover:bg-surface-2 hover:text-ink ${s.text}`}
     >
       <span
         className={`size-1.5 rounded-full ${s.dot} ${health.status === 'checking' ? 'animate-pulse' : ''}`}

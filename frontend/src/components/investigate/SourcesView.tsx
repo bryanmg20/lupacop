@@ -49,7 +49,7 @@ export function SourcesView({ sources }: { sources: SourceReference[] }) {
                   </div>
                   {src.contract_value != null && (
                     <span
-                      className="num shrink-0 rounded-lg bg-accent-soft px-2 py-1 text-xs font-semibold text-accent-strong"
+                      className="num shrink-0 rounded-sm bg-highlight px-2 py-0.5 text-xs font-semibold text-ink"
                       title={formatCOP(src.contract_value)}
                     >
                       {formatCOPCompact(src.contract_value)}
@@ -127,7 +127,7 @@ export function SourcesView({ sources }: { sources: SourceReference[] }) {
                   href={selected.process_url}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-2 rounded-xl bg-ink px-4 py-2 text-xs font-medium text-canvas transition-colors hover:bg-accent hover:text-accent-ink"
+                  className="inline-flex items-center gap-2 rounded-md bg-ink px-4 py-2 text-xs font-medium text-canvas transition-colors hover:bg-accent hover:text-accent-ink"
                 >
                   Abrir en SECOP II <ExternalLink className="size-3.5" aria-hidden="true" />
                 </a>
@@ -139,7 +139,7 @@ export function SourcesView({ sources }: { sources: SourceReference[] }) {
         {selected && (
           <div className="space-y-6">
             {selected.contract_value != null && (
-              <div className="rounded-xl border border-accent/30 bg-accent-soft p-4">
+              <div className="rounded-md border border-accent/30 bg-accent-soft p-4">
                 <p className="eyebrow text-accent-strong">Valor del contrato</p>
                 <p className="num mt-1 text-2xl font-semibold text-ink">{formatCOP(selected.contract_value)}</p>
                 <p className="num mt-0.5 text-xs text-muted">{formatCOPCompact(selected.contract_value)}</p>

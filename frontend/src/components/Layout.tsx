@@ -27,7 +27,7 @@ export function Layout() {
       >
         Saltar al contenido
       </a>
-      <header className="no-print sticky top-0 z-30 border-b border-line/70 bg-canvas/80 backdrop-blur-xl">
+      <header className="no-print sticky top-0 z-30 border-b border-line bg-canvas/95">
         <div className="mx-auto flex h-14 max-w-7xl items-center gap-4 px-5">
           <Link to="/" viewTransition className="shrink-0 rounded-lg" aria-label="LupaCop, inicio">
             <Wordmark />
@@ -46,7 +46,7 @@ export function Layout() {
               type="button"
               onClick={() => setHistoryOpen(true)}
               className="relative grid size-9 place-items-center rounded-lg text-muted transition-colors hover:bg-surface-2 hover:text-ink"
-              aria-label={`Historial de expedientes (${history.length})`}
+              aria-label={`Consultas guardadas (${history.length})`}
             >
               <History className="size-[18px]" aria-hidden />
               {history.length > 0 && (
@@ -87,18 +87,18 @@ export function Layout() {
         <div className="mx-auto flex max-w-7xl flex-col gap-4 px-5 py-8 text-xs text-subtle sm:flex-row sm:items-center sm:justify-between">
           <p className="max-w-xl leading-relaxed">
             Datos abiertos de <strong className="font-medium text-muted">SECOP II</strong> (Colombia Compra
-            Eficiente) vía Socrata · ELT en BigQuery + dbt · Respuestas generadas con Gemini y verificables contra
-            la fuente oficial. LupaCop no es un sitio oficial del Estado colombiano.
+            Eficiente). Las respuestas se redactan con IA: verifica siempre en la fuente oficial. LupaCop no es un
+            sitio oficial del Estado colombiano.
           </p>
-          <p className="num shrink-0">LupaCop · v1.0 MVP</p>
+          <p className="shrink-0">Proyecto independiente · código abierto</p>
         </div>
       </footer>
 
       <Drawer
         open={historyOpen}
         onClose={() => setHistoryOpen(false)}
-        eyebrow="Historial local"
-        title="Expedientes"
+        eyebrow="Guardadas en este navegador"
+        title="Tus consultas"
       >
         <HistoryList
           key={location.key}

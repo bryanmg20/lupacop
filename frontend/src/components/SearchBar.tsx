@@ -90,16 +90,12 @@ export function SearchBar({
       style={{ viewTransitionName: 'search-box' }}
     >
       <div
-        className={`group relative flex items-center gap-3 rounded-xl border transition-[border-color,box-shadow,background-color] duration-200 focus-within:border-accent/70 focus-within:shadow-[0_0_0_3px_var(--color-accent-soft)] ${
-          showError ? 'border-danger/60' : hero ? 'border-line-strong/80' : 'border-line-strong'
-        } ${
-          hero
-            ? 'bg-canvas/75 p-2 pl-4 backdrop-blur-xl ring-1 ring-inset ring-ink/[0.04] shadow-[0_12px_40px_-16px_rgba(0,0,0,0.45)] focus-within:bg-surface/95'
-            : 'bg-surface p-2 pl-4'
-        }`}
+        className={`group relative flex items-center gap-2.5 rounded-md border transition-[border-color,box-shadow,background-color] duration-150 focus-within:border-accent/80 focus-within:shadow-[0_0_0_2px_var(--color-accent-soft)] ${
+          showError ? 'border-danger/60' : 'border-line-strong'
+        } ${hero ? 'bg-surface/90 py-1.5 pr-1.5 pl-3.5 backdrop-blur-md focus-within:bg-surface' : 'bg-surface py-1 pr-1 pl-3'}`}
       >
         <Search
-          className={`shrink-0 text-subtle transition-colors group-focus-within:text-accent ${hero ? 'size-[18px]' : 'size-4'}`}
+          className="size-4 shrink-0 text-subtle transition-colors group-focus-within:text-accent"
           aria-hidden
         />
         <label htmlFor={`${counterId}-q`} className="sr-only-live">
@@ -121,28 +117,26 @@ export function SearchBar({
           aria-describedby={showError ? errorId : nearLimit ? counterId : undefined}
           enterKeyHint="search"
           spellCheck
-          className={`max-h-48 min-h-0 flex-1 resize-none bg-transparent text-ink outline-none placeholder:text-subtle [field-sizing:content] ${
-            hero ? 'py-2 text-base leading-relaxed sm:text-[1.05rem]' : 'py-1.5 text-[0.95rem] leading-relaxed'
+          className={`max-h-40 min-h-0 flex-1 resize-none bg-transparent text-ink outline-none placeholder:text-subtle [field-sizing:content] ${
+            hero ? 'py-1 text-[0.95rem] leading-snug sm:text-base' : 'py-1 text-sm leading-snug'
           }`}
         />
         <button
           type="submit"
           disabled={!canSubmit}
-          className={`inline-flex shrink-0 items-center gap-2 rounded-lg font-medium transition-all disabled:cursor-not-allowed disabled:opacity-40 ${
-            hero
-              ? 'h-10 bg-accent px-4 text-sm text-accent-ink hover:bg-accent-strong disabled:hover:bg-accent'
-              : 'h-9 bg-ink px-3.5 text-sm text-canvas hover:bg-accent hover:text-accent-ink disabled:hover:bg-ink disabled:hover:text-canvas'
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-[0.25rem] bg-ink font-medium text-canvas transition-colors hover:bg-accent hover:text-accent-ink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-ink disabled:hover:text-canvas ${
+            hero ? 'h-8 px-3.5 text-sm' : 'h-8 px-3 text-xs'
           }`}
         >
           {loading ? (
             <>
-              <LoaderCircle className="size-4 animate-spin" aria-hidden />
-              <span>Investigando</span>
+              <LoaderCircle className="size-3.5 animate-spin" aria-hidden />
+              <span>Buscando</span>
             </>
           ) : (
             <>
-              <span>Investigar</span>
-              <ArrowRight className="size-4" aria-hidden />
+              <span>Preguntar</span>
+              <ArrowRight className="size-3.5" aria-hidden />
             </>
           )}
         </button>
@@ -162,9 +156,9 @@ export function SearchBar({
               <kbd className="rounded border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-[10px]">
                 <CornerDownLeft className="inline size-2.5" aria-hidden /> Enter
               </kbd>
-              investigar
+              para preguntar
               <kbd className="ml-2 rounded border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-[10px]">/</kbd>
-              enfocar
+              para escribir
             </span>
           )}
         </span>

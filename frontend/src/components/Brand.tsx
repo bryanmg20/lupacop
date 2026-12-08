@@ -13,7 +13,7 @@ export function Wordmark() {
   return (
     <span className="flex items-center gap-2">
       <LensMark />
-      <span className="text-[1.05rem] font-semibold tracking-tight">
+      <span className="font-serif text-[1.2rem] font-semibold tracking-tight">
         Lupa<span className="text-accent">Cop</span>
       </span>
     </span>

@@ -116,7 +116,7 @@ export function DataTable({ rows, question }: { rows: TableRow[]; question: stri
         role="region"
         aria-labelledby={captionId}
         tabIndex={0}
-        className="overflow-x-auto rounded-xl border border-line"
+        className="overflow-x-auto rounded-md border border-line"
       >
         <table className="w-full min-w-[540px] border-collapse text-left text-sm">
           <caption id={captionId} className="sr-only">

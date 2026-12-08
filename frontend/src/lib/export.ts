@@ -48,7 +48,7 @@ const ROUTE_LABEL: Record<string, string> = {
 /** Full "expediente" as a portable Markdown dossier. */
 export function responseToMarkdown(res: AskResponse, url?: string): string {
   const lines: string[] = []
-  lines.push(`# Expediente LupaCop`, '')
+  lines.push(`# Consulta LupaCop`, '')
   lines.push(`> **Pregunta:** ${res.question}`, '')
   if (url) lines.push(`Enlace: ${url}`, '')
   lines.push(`## Respuesta`, '', res.answer.trim(), '')
