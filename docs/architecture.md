@@ -1,13 +1,15 @@
 # Architecture
 
-This document describes the architectural decisions behind **LupaCop** and explains how data flows through the **Google Cloud (BigQuery + Cloud Storage + dbt) ELT** pipeline (Phases 1–2) and the **Hybrid RAG + Safe Text-to-SQL + FastAPI** backend (Phase 4).
+This document describes the architectural decisions behind **LupaCop** and explains how data flows through the **Google Cloud (BigQuery + Cloud Storage + dbt) ELT** pipeline (Phases 1–2), the **Hybrid RAG + Safe Text-to-SQL + FastAPI** backend (Phase 4), and the **React + Vite Web Frontend** (Phase 5 MVP).
+
+> **Current data scope:** The active pipeline and web app cover **SECOP II — Contratos Electrónicos** (`raw.contracts` → `clean.stg_contracts` → `gold.contracts`). Expanding to *Procesos de contratación* and *Adiciones / modificaciones* and adding a shared backend query cache are planned for post-MVP (see [`ROADMAP.md`](ROADMAP.md)).
 
 ---
 
 ## 1. End-to-End ELT Flow
 
 ```
-SECOP II Socrata API
+SECOP II Socrata API (Contratos Electrónicos)
         │  ($select=*,:id, $order=:id ASC, keyset pagination, retry backoff)
         ▼
   src/extract.py (extract_page)
@@ -36,8 +38,11 @@ SECOP II Socrata API
             ├── search_contracts_semantic (VECTOR_SEARCH)
             └── run_analytics_sql (sqlglot + BigQuery guardrails)
                                    │
-                                   ▼  (Phase 5 — upcoming)
-                              LupaCop Web App
+                                   ▼  Phase 5 — Active (Web MVP)
+             LupaCop Web App (`frontend/`: React 19 + Vite + Recharts)
+             ├── Natural-language search, plain-language loading, local history
+             ├── Markdown answers + COP highlighting + interactive & print-safe charts
+             └── Sortable tables (CSV), SECOP II source drawer, collapsible SQL details
 ```
 
 ### dbt Lineage Graph
@@ -102,7 +107,26 @@ All SQL transformations and quality checks live under [`dbt/`](../dbt/) targetin
 
 ---
 
-## 5. How to Add a New SECOP II Source
+## 5. Web Frontend (`frontend/` — Phase 5 MVP)
+
+The web application lives under [`frontend/`](../frontend/) and is built with **React 19**, **TypeScript**, **Vite 7**, **Tailwind CSS v4**, **React Router v7**, and **Recharts**.
+
+- **Editorial Design System ([`frontend/src/index.css`](../frontend/src/index.css)):**
+  - Warm paper-and-ink palette using CSS `light-dark()` keyed off `<meta name="color-scheme">` (persisted via [`useColorScheme.ts`](../frontend/src/hooks/useColorScheme.ts)), with an ink-blue accent for links/actions and a yellow highlighter reserved for Colombian Peso (`COP`) figures.
+  - Typography pairs **Newsreader** (serif, headings and grounded answers) with **DM Sans** (UI chrome) and **JetBrains Mono** (SQL, contract IDs, and tabular numbers).
+- **Home & Discovery ([`Home.tsx`](../frontend/src/pages/Home.tsx), [`MagnifierField.tsx`](../frontend/src/components/MagnifierField.tsx), [`SearchBar.tsx`](../frontend/src/components/SearchBar.tsx)):**
+  - Centered hero with an interactive magnifying-glass field over public procurement terms, explicit **SECOP II — Contratación electrónica** scope, quick one-click prompts, and categorized example questions.
+- **Investigation Workspace ([`Investigate.tsx`](../frontend/src/pages/Investigate.tsx)):**
+  - **Plain-language loading ([`PipelineLoading.tsx`](../frontend/src/components/investigate/PipelineLoading.tsx)):** citizen-friendly progress stages without exposing internal table names or SQL/vector jargon.
+  - **Grounded answers ([`AnswerCard.tsx`](../frontend/src/components/investigate/AnswerCard.tsx)):** Markdown rendering (`react-markdown` + `remark-gfm`) with automatic `COP` amount highlighting and copy-to-clipboard.
+  - **Charts, tables & sources:** [`ChartView.tsx`](../frontend/src/components/investigate/ChartView.tsx) renders interactive bar/line charts with PNG export and a dedicated fixed-width print-only vector chart (`isAnimationActive={false}`) for clean PDF export; [`DataTable.tsx`](../frontend/src/components/investigate/DataTable.tsx) supports search, sort, and CSV export; [`SourcesView.tsx`](../frontend/src/components/investigate/SourcesView.tsx) displays contract cards with official SECOP II links and a native `<dialog>` detail drawer.
+  - **Auditable on demand ([`TechDetails.tsx`](../frontend/src/components/investigate/TechDetails.tsx)):** route, latency, BigQuery bytes billed, and `sql-formatter` BigQuery SQL stay tucked inside a collapsed `<details>` disclosure.
+  - **Client-side history ([`history.ts`](../frontend/src/lib/history.ts), [`useAsk.ts`](../frontend/src/hooks/useAsk.ts)):** caches up to `30` queries in `localStorage` for instant zero-cost replay (shared cross-user backend caching is planned post-MVP in [`planes/query_cache_plan.md`](../planes/query_cache_plan.md)).
+- **Frontend CI (`.github/workflows/ci.yml`):** `frontend-lint-and-build` runs `npm run typecheck`, `npm run lint`, `npm test` (`vitest`), and `npm run build` on every PR.
+
+---
+
+## 6. How to Add a New SECOP II Source (Post-MVP)
 
 1. Add the dataset URL env var to `.env` and `.env.example` (e.g., `API_SECOPII_PROCESSES`).
 2. Register a new `SourceConfig` entry in [`src/raw/sources.py`](../src/raw/sources.py).
@@ -111,7 +135,7 @@ All SQL transformations and quality checks live under [`dbt/`](../dbt/) targetin
 
 ---
 
-## 6. Key Trade-offs
+## 7. Key Trade-offs
 
 | Decision | Benefit | Trade-off |
 |----------|---------|-----------|
@@ -125,6 +149,6 @@ All SQL transformations and quality checks live under [`dbt/`](../dbt/) targetin
 
 ---
 
-## 7. Legacy Reference (`v0.1.1` PostgreSQL ETL)
+## 8. Legacy Reference (`v0.1.1` PostgreSQL ETL)
 
 Prior to Phase 1, the pipeline ran `SECOP II API → pandas transforms → PostgreSQL 15 Star Schema → FastAPI v0.1` on a DigitalOcean Droplet. That code was retired in Phase 2 (`#46`) and remains permanently archived at git tag [`v0.1.1`](https://github.com/bryanmg20/lupacop/releases/tag/v0.1.1).

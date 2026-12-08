@@ -21,7 +21,7 @@ Take the project from the initial PostgreSQL ETL (**v0.1.0**) to a **v1.0.0** (w
 | **dbt (`dbt-bigquery`)** — staging → marts & data quality tests | Adopted | 2 |
 | **Orchestration** (Airflow or Cloud Run Jobs + Scheduler) | New | 3 |
 | **Hybrid RAG & Text-to-SQL** (BigQuery `VECTOR_SEARCH` + `fastembed` + Gemini + `sqlglot` + FastAPI) | Adopted | 4 |
-| **Web frontend + dynamic charts** (Cloud Run + Vercel / Cloudflare Pages) | New | 5 |
+| **Web frontend + dynamic charts** (React 19 + Vite + Tailwind + Recharts; deploy on Cloud Run + Vercel / Cloudflare Pages) | Adopted (MVP built) | 5 |
 | **PySpark** (optional comparison / large-scale processing) | Optional / Later | Later |
 
 ## 3. Architecture
@@ -41,16 +41,16 @@ SECOP II API(s) → Extract (Python) → GCS (checkpoints / optional Parquet) �
                                                                                 ↓
                                                   Web App (NL Search + Charts + SECOP II Sources)
 
-CI: ruff + pytest (+ dbt build from Phase 2) on every PR
+CI: ruff + pytest + dbt parse + frontend lint/build/test on every PR
 ```
 
-**Data sources:** SECOP II datasets from datos.gov.co (Socrata). We start with **Contratos electrónicos** end-to-end and scale to the remaining two once the ELT + search vertical slice is validated:
+**Data sources:** SECOP II datasets from datos.gov.co (Socrata). The **v1.0.0 MVP** focuses end-to-end on **Contratos electrónicos**; the remaining two APIs are deferred to **Post-MVP (after launch)**:
 
 | Dataset | Role | Priority |
 |---------|------|----------|
-| Contratos electrónicos | The contract: what was signed, with whom, for how much, and contract object/description | **Phase 1–2 (first)** |
-| Procesos de contratación | Before the contract: the procurement process, competition, and duration | Deferred (multi-source expansion) |
-| Adiciones / modificaciones | After the contract: how contracts change and grow once signed | Deferred (multi-source expansion) |
+| Contratos electrónicos | The contract: what was signed, with whom, for how much, and contract object/description | **MVP (Active — Phases 1–5)** |
+| Procesos de contratación | Before the contract: the procurement process, competition, and duration | Post-MVP (after launch) |
+| Adiciones / modificaciones | After the contract: how contracts change and grow once signed | Post-MVP (after launch) |
 
 More datasets are added only when they answer a new user question (see *Later*).
 
@@ -106,7 +106,7 @@ More datasets are added only when they answer a new user question (see *Later*).
 
 **I should be able to explain:** incremental models, why staging is separate from marts, OBT vs. star schema trade-offs in BigQuery, and what each data quality test catches.
 
-### Phase 3 — Orchestration & Automation *(Next up after Phase 4 MVP)*
+### Phase 3 — Orchestration & Automation *(Only remaining phase before MVP launch)*
 **Technologies:** Apache Airflow (or lightweight Cloud Run Jobs + Cloud Scheduler — decide when starting based on cost/complexity).
 
 - Automated scheduled ELT runs (extract → BigQuery raw → dbt build → incremental embeddings → quality checks)
@@ -127,19 +127,21 @@ More datasets are added only when they answer a new user question (see *Later*).
 
 **I should be able to explain:** why pure vector RAG fails on aggregations, how hybrid RAG + Text-to-SQL works, and how we prevent SQL cost spikes and hallucinations (answered in [`docs/eval_mvp.md`](eval_mvp.md)).
 
-### Phase 5 — Final Product (`LupaCop`) & Multi-Source Expansion · `v1.0.0`
-**Technologies:** Web frontend (Vercel / Cloudflare Pages), FastAPI on Cloud Run, custom domain (e.g. `lupacop.com`).
+### Phase 5 — LupaCop Web MVP ✅ *(Frontend built; public deployment after Phase 3)*
+**Technologies:** React 19, TypeScript, Vite 7, Tailwind CSS v4, Recharts, React Router v7 (production hosting: FastAPI on Cloud Run + Web on Vercel / Cloudflare Pages).
 
-- Public natural-language search UI with one-click example prompts, interactive charts, CSV export, and links to SECOP II
-- Scale ELT and dbt marts to the additional SECOP II sources (`#29`–`#31`: Procesos de contratación and Adiciones / modificaciones) with a full star schema
-- Final README with architecture, live link, screenshots, cost/latency trade-offs, and metrics
+- Built the LupaCop Web MVP (`frontend/`) wired to FastAPI (`GET /health`, `POST /ask`) with one-click example prompts, interactive bar/line charts, sortable/filterable tables, CSV/PNG/PDF export, SECOP II contract detail drawer, and browser `localStorage` history (`#69`, `#70`).
+- Refined the UI into an editorial data-journalism design (warm paper/ink palette, Newsreader + DM Sans typography, explicit **SECOP II — Contratación electrónica** scope, plain-language loading steps, collapsible *"Detalles técnicos"* SQL panel, and print-safe PDF charts) (`#71`).
+- Added `frontend-lint-and-build` CI job (`tsc -b`, `eslint`, `vitest`, `vite build`) on every PR.
+- **Remaining to ship `v1.0.0`:** deploy API + Web publicly once Phase 3 automated refreshes are in place.
 
 ---
 
-### Later (after v1.0.0)
+### Post-MVP (after v1.0.0 launch)
+- **Additional SECOP II APIs (`#29`–`#31`):** scale ELT, dbt marts (evolving from single-source OBT to a grain-separated star schema), and search to **Procesos de contratación** and **Adiciones / modificaciones**.
+- **Shared Backend Query Response Cache** ([`planes/query_cache_plan.md`](../planes/query_cache_plan.md)): Level 1 exact normalized cache (24 h TTL in-memory / Firestore free tier) + optional Level 2 entity-guarded semantic cache, cutting repeated `/ask` latency across users from ~10 s to `< 20 ms` with \$0 Gemini/BigQuery spend.
+- **Firestore** if user accounts, cross-device saved searches, or shared history are added.
 - **PySpark** comparison notebook over GCS Parquet (if needed for learning or larger workloads).
-- **Firestore** if user accounts, saved searches, or chat history are added to the web app.
-- **Query response cache** (exact normalized + entity-guarded semantic cache via in-memory / Firestore TTL) to drop repeated `/ask` latency from ~10 s to `< 20 ms`.
 - Additional SECOP II datasets (bids, invoices, guarantees, annual procurement plans) or SECOP I when they answer a new user question.
 
 ---
@@ -185,10 +187,16 @@ More datasets are added only when they answer a new user question (see *Later*).
 | 2026-12-07 | 4 | Generated 384-dim Spanish embeddings locally via `fastembed` (`intfloat/multilingual-e5-small` ONNX) with length-sorted `batch_size=16` | Zero embedding API cost (\$0), multilingual accuracy with `passage:`/`query:` prefixes, and ~3.8x faster CPU throughput (~21 rows/s pure inference) |
 | 2026-12-07 | 4 | Enforced `sqlglot` AST allowlisting strictly on `lupacop-data.gold.contracts` + `LIMIT <= 100` + `maximum_bytes_billed = 500 MiB` | Prevents DDL/DML injection, unauthorized table scans (`raw`/`clean`/`INFORMATION_SCHEMA`), and accidental BigQuery cost spikes |
 | 2026-12-07 | 4 | Used Gemini Flash (`gemini-flash-lite-latest`) tool calling + isolated `api/Dockerfile` pre-caching ONNX weights (excluding `dbt` & `src/raw`) | Fast low-cost routing (~11.2 s median end-to-end, no 503 bottlenecks) and lean Cloud Run container cold starts |
+| 2026-12-08 | 5 | Shipped the Web MVP (`frontend/`) focused on **Contratos electrónicos** first; deferred Procesos/Adiciones APIs and shared backend query cache to Post-MVP | Lets us finish Phase 3 orchestration and publish a clean, focused `v1.0.0` MVP without scope creep |
+| 2026-12-08 | 5 | Adopted an editorial data-journalism aesthetic (Newsreader + DM Sans, warm paper/ink palette, plain-language loading, collapsible SQL) | Makes LupaCop approachable for citizens and journalists while keeping full technical auditability one click away |
 
 ## 8. Changelog
 
 ### [Unreleased]
+- **Phase 5 Web MVP built** (`frontend/` + editorial redesign):
+  - Built LupaCop Web MVP (`React 19`, `Vite 7`, `TypeScript`, `Tailwind CSS v4`, `Recharts`) integrated with local FastAPI (`/health`, `/ask`), interactive charts, sortable tables, CSV/PNG/PDF export, SECOP II source drawer, local browser history, and frontend CI (`#69`, `#70`).
+  - Redesigned frontend with editorial typography/palette, explicit SECOP II electronic contracts scope, plain-language loading steps, collapsible *"Detalles técnicos"* SQL viewer, and print-safe vector PDF charts (`#71`).
+  - Added Gemini `MINIMAL` thinking optimization and documented post-MVP shared query cache design in `planes/query_cache_plan.md` (`#68`).
 - **Phase 4 completed** (Hybrid RAG + Safe Text-to-SQL + FastAPI backend):
   - Built incremental embeddings pipeline (`src/embeddings/`) generating 384-dim `intfloat/multilingual-e5-small` vectors into partitioned/clustered `gold.contract_embeddings` with `IVF/COSINE` `VECTOR INDEX` (`#56`).
   - Built BigQuery `VECTOR_SEARCH` semantic search (`src/search/semantic.py`) with department canonicalization and `signing_date` partition pruning (`#57`).
