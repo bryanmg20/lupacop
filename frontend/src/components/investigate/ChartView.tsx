@@ -150,6 +150,119 @@ export function ChartView({
   const kindByKey = Object.fromEntries(seriesMeta.map((s) => [s.key, s.kind]))
   const labelByKey = Object.fromEntries(seriesMeta.map((s) => [s.key, s.label]))
 
+  const renderChart = (fixedSize?: { width: number; height: number }) => {
+    const animate = !fixedSize
+    const sizeProps = fixedSize ? { width: fixedSize.width, height: fixedSize.height } : {}
+    return mode === 'bar' ? (
+      <BarChart {...sizeProps} data={chartData} margin={{ top: 10, right: 16, left: 8, bottom: 28 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke="var(--color-line)" vertical={false} />
+        <XAxis
+          dataKey={xKey}
+          tickFormatter={(v) => shortenLabel(v, rows.length > 8 ? 14 : 22)}
+          tick={{ fill: 'var(--color-muted)', fontSize: 11 }}
+          axisLine={{ stroke: 'var(--color-line-strong)' }}
+          tickLine={false}
+          interval={0}
+          angle={rows.length > 5 ? -20 : 0}
+          textAnchor={rows.length > 5 ? 'end' : 'middle'}
+          height={rows.length > 5 ? 56 : 32}
+        />
+        <YAxis
+          tickFormatter={(v: number) => formatAxisValue(v, primaryKind)}
+          tick={{ fill: 'var(--color-muted)', fontSize: 11 }}
+          axisLine={false}
+          tickLine={false}
+          width={82}
+        />
+        {!fixedSize && (
+          <Tooltip
+            cursor={{ fill: 'var(--color-surface-2)', stroke: 'none', opacity: 0.6 }}
+            contentStyle={{
+              background: 'var(--color-surface)',
+              border: '1px solid var(--color-line-strong)',
+              borderRadius: '0.375rem',
+              fontSize: '12px',
+              color: 'var(--color-ink)',
+            }}
+            labelFormatter={(label) => (isDateLike(label) ? formatDate(label) : String(label))}
+            formatter={(value, name) => {
+              const key = String(name)
+              const num = typeof value === 'number' ? value : Number(value)
+              return [
+                Number.isFinite(num) ? formatTooltipValue(num, kindByKey[key] ?? 'number') : String(value),
+                labelByKey[key] ?? key,
+              ]
+            }}
+          />
+        )}
+        {activeSeries.length > 1 && <Legend wrapperStyle={{ fontSize: '12px' }} />}
+        {activeSeries.map((s) => (
+          <Bar
+            key={s.key}
+            dataKey={s.key}
+            name={s.key}
+            fill={s.color}
+            radius={[3, 3, 0, 0]}
+            maxBarSize={56}
+            isAnimationActive={animate}
+          />
+        ))}
+      </BarChart>
+    ) : (
+      <LineChart {...sizeProps} data={chartData} margin={{ top: 10, right: 16, left: 8, bottom: 28 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke="var(--color-line)" vertical={false} />
+        <XAxis
+          dataKey={xKey}
+          tickFormatter={(v) => shortenLabel(v, 16)}
+          tick={{ fill: 'var(--color-muted)', fontSize: 11 }}
+          axisLine={{ stroke: 'var(--color-line-strong)' }}
+          tickLine={false}
+        />
+        <YAxis
+          tickFormatter={(v: number) => formatAxisValue(v, primaryKind)}
+          tick={{ fill: 'var(--color-muted)', fontSize: 11 }}
+          axisLine={false}
+          tickLine={false}
+          width={82}
+        />
+        {!fixedSize && (
+          <Tooltip
+            contentStyle={{
+              background: 'var(--color-surface)',
+              border: '1px solid var(--color-line-strong)',
+              borderRadius: '0.375rem',
+              fontSize: '12px',
+              color: 'var(--color-ink)',
+            }}
+            labelFormatter={(label) => (isDateLike(label) ? formatDate(label) : String(label))}
+            formatter={(value, name) => {
+              const key = String(name)
+              const num = typeof value === 'number' ? value : Number(value)
+              return [
+                Number.isFinite(num) ? formatTooltipValue(num, kindByKey[key] ?? 'number') : String(value),
+                labelByKey[key] ?? key,
+              ]
+            }}
+          />
+        )}
+        {activeSeries.length > 1 && <Legend wrapperStyle={{ fontSize: '12px' }} />}
+        {activeSeries.map((s) => (
+          <Line
+            key={s.key}
+            type="monotone"
+            dataKey={s.key}
+            name={s.key}
+            stroke={s.color}
+            strokeWidth={2.5}
+            dot={{ r: 3.5, strokeWidth: 2 }}
+            activeDot={{ r: 5.5 }}
+            isAnimationActive={animate}
+          />
+        ))}
+      </LineChart>
+    )
+  }
+
   return (
     <div className="print-keep space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -223,112 +336,19 @@ export function ChartView({
         </div>
       </div>
 
-      <div ref={containerRef} className="h-[340px] w-full min-w-0">
+      {/* Screen: responsive interactive chart */}
+      <div ref={containerRef} className="no-print h-[340px] w-full min-w-0">
         <ResponsiveContainer width="100%" height={340} minWidth={0}>
-          {mode === 'bar' ? (
-            <BarChart data={chartData} margin={{ top: 10, right: 16, left: 8, bottom: 28 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--color-line)" vertical={false} />
-              <XAxis
-                dataKey={xKey}
-                tickFormatter={(v) => shortenLabel(v, rows.length > 8 ? 14 : 22)}
-                tick={{ fill: 'var(--color-muted)', fontSize: 11 }}
-                axisLine={{ stroke: 'var(--color-line-strong)' }}
-                tickLine={false}
-                interval={0}
-                angle={rows.length > 5 ? -20 : 0}
-                textAnchor={rows.length > 5 ? 'end' : 'middle'}
-                height={rows.length > 5 ? 56 : 32}
-              />
-              <YAxis
-                tickFormatter={(v: number) => formatAxisValue(v, primaryKind)}
-                tick={{ fill: 'var(--color-muted)', fontSize: 11 }}
-                axisLine={false}
-                tickLine={false}
-                width={82}
-              />
-              <Tooltip
-                cursor={{ fill: 'var(--color-surface-2)', opacity: 0.7 }}
-                contentStyle={{
-                  background: 'var(--color-surface)',
-                  border: '1px solid var(--color-line-strong)',
-                  borderRadius: '0.75rem',
-                  fontSize: '12px',
-                  color: 'var(--color-ink)',
-                }}
-                labelFormatter={(label) => (isDateLike(label) ? formatDate(label) : String(label))}
-                formatter={(value, name) => {
-                  const key = String(name)
-                  const num = typeof value === 'number' ? value : Number(value)
-                  return [
-                    Number.isFinite(num) ? formatTooltipValue(num, kindByKey[key] ?? 'number') : String(value),
-                    labelByKey[key] ?? key,
-                  ]
-                }}
-              />
-              {activeSeries.length > 1 && <Legend wrapperStyle={{ fontSize: '12px' }} />}
-              {activeSeries.map((s) => (
-                <Bar
-                  key={s.key}
-                  dataKey={s.key}
-                  name={s.key}
-                  fill={s.color}
-                  radius={[6, 6, 0, 0]}
-                  maxBarSize={56}
-                />
-              ))}
-            </BarChart>
-          ) : (
-            <LineChart data={chartData} margin={{ top: 10, right: 16, left: 8, bottom: 28 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--color-line)" vertical={false} />
-              <XAxis
-                dataKey={xKey}
-                tickFormatter={(v) => shortenLabel(v, 16)}
-                tick={{ fill: 'var(--color-muted)', fontSize: 11 }}
-                axisLine={{ stroke: 'var(--color-line-strong)' }}
-                tickLine={false}
-              />
-              <YAxis
-                tickFormatter={(v: number) => formatAxisValue(v, primaryKind)}
-                tick={{ fill: 'var(--color-muted)', fontSize: 11 }}
-                axisLine={false}
-                tickLine={false}
-                width={82}
-              />
-              <Tooltip
-                contentStyle={{
-                  background: 'var(--color-surface)',
-                  border: '1px solid var(--color-line-strong)',
-                  borderRadius: '0.75rem',
-                  fontSize: '12px',
-                  color: 'var(--color-ink)',
-                }}
-                labelFormatter={(label) => (isDateLike(label) ? formatDate(label) : String(label))}
-                formatter={(value, name) => {
-                  const key = String(name)
-                  const num = typeof value === 'number' ? value : Number(value)
-                  return [
-                    Number.isFinite(num) ? formatTooltipValue(num, kindByKey[key] ?? 'number') : String(value),
-                    labelByKey[key] ?? key,
-                  ]
-                }}
-              />
-              {activeSeries.length > 1 && <Legend wrapperStyle={{ fontSize: '12px' }} />}
-              {activeSeries.map((s) => (
-                <Line
-                  key={s.key}
-                  type="monotone"
-                  dataKey={s.key}
-                  name={s.key}
-                  stroke={s.color}
-                  strokeWidth={2.5}
-                  dot={{ r: 3.5, strokeWidth: 2 }}
-                  activeDot={{ r: 5.5 }}
-                />
-              ))}
-            </LineChart>
-          )}
+          {renderChart()}
         </ResponsiveContainer>
       </div>
+
+      {/* Print / PDF: fixed-width vector chart with animations disabled so it never clips or blanks */}
+      <div className="hidden print:block">{renderChart({ width: 640, height: 300 })}</div>
+
+      <p className="border-t border-line pt-2.5 text-xs text-subtle">
+        Fuente: SECOP II · Colombia Compra Eficiente
+      </p>
     </div>
   )
 }

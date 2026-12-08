@@ -3,7 +3,6 @@ import { Link } from 'react-router'
 import { useHistory } from '../hooks/useHistory'
 import { clearHistory, removeFromHistory, type HistoryEntry } from '../lib/history'
 import { relativeTime } from '../lib/format'
-import { RouteDot } from './RouteBadge'
 
 import { investigateHref } from '../lib/routes'
 
@@ -23,7 +22,6 @@ function Item({ entry, active, onNavigate }: { entry: HistoryEntry; active: bool
       >
         <span className="line-clamp-2 text-sm leading-snug text-ink-2">{entry.question}</span>
         <span className="mt-1.5 flex items-center gap-2 text-[11px] text-subtle">
-          <RouteDot route={r.metadata.route} />
           <span>{relativeTime(entry.askedAt)}</span>
           {r.sources.length > 0 && <span>· {r.sources.length} fuentes</span>}
           {r.table.length > 0 && r.sources.length === 0 && <span>· {r.table.length} filas</span>}
@@ -56,8 +54,8 @@ export function HistoryList({
 
   if (history.length === 0) {
     return (
-      <div className="rounded-xl border border-dashed border-line-strong px-4 py-6 text-center text-sm text-muted">
-        Aún no hay expedientes. Tus investigaciones quedan guardadas en este navegador.
+      <div className="rounded-md border border-dashed border-line-strong px-4 py-6 text-center text-sm text-muted">
+        Aún no tienes consultas guardadas. Se guardan solo en este navegador.
       </div>
     )
   }
@@ -73,7 +71,7 @@ export function HistoryList({
         <button
           type="button"
           onClick={() => {
-            if (confirm('¿Borrar todo el historial de expedientes de este navegador?')) clearHistory()
+            if (confirm('¿Borrar todas las consultas guardadas en este navegador?')) clearHistory()
           }}
           className="mt-4 inline-flex items-center gap-1.5 text-xs text-subtle transition-colors hover:text-danger"
         >
@@ -90,8 +88,8 @@ export function RecentGrid() {
   return (
     <section aria-labelledby="recent-title" className="mx-auto w-full max-w-5xl px-5">
       <div className="mb-4 flex items-baseline justify-between">
-        <h2 id="recent-title" className="eyebrow">
-          Tus expedientes recientes
+        <h2 id="recent-title" className="text-xl font-medium text-ink">
+          Tus consultas recientes
         </h2>
         <span className="text-xs text-subtle">Guardados localmente</span>
       </div>
@@ -100,15 +98,14 @@ export function RecentGrid() {
           <li key={e.id}>
             <Link
               to={investigateHref(e.question)}
-              className="card group flex h-full flex-col justify-between gap-3 p-4 transition hover:-translate-y-0.5 hover:border-line-strong hover:shadow-lg hover:shadow-black/5"
+              className="card group flex h-full flex-col justify-between gap-3 p-4 transition-colors hover:border-line-strong"
             >
               <span className="line-clamp-3 text-sm leading-relaxed text-ink-2">{e.question}</span>
               <span className="flex items-center justify-between text-[11px] text-subtle">
-                <span className="flex items-center gap-2">
-                  <RouteDot route={e.response.metadata.route} />
+                <span>
                   {relativeTime(e.askedAt)}
                 </span>
-                <ArrowUpRight className="size-3.5 transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-accent" aria-hidden />
+                <ArrowUpRight className="size-3.5 transition-colors group-hover:text-accent" aria-hidden />
               </span>
             </Link>
           </li>

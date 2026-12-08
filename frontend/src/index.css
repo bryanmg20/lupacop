@@ -1,8 +1,9 @@
 @import 'tailwindcss';
 
 /*
- * LupaCop design tokens — "editorial forense".
- * Zinc base + a single amber accent (the auditor's highlighter).
+ * LupaCop design tokens — periodismo de datos.
+ * Warm paper + ink, one ink-blue accent for links/actions, and a yellow
+ * highlighter reserved for money figures inside answers.
  * Colors use light-dark() keyed off `color-scheme`, which follows the
  * <meta name="color-scheme"> override (see index.html + useColorScheme).
  */
@@ -30,49 +31,51 @@
 
 @theme {
   --font-sans: 'DM Sans Variable', 'DM Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-serif: 'Newsreader Variable', 'Newsreader', Georgia, 'Times New Roman', serif;
   --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
 
-  --color-canvas: light-dark(#fafafa, #09090b);
-  --color-surface: light-dark(#ffffff, #121215);
-  --color-surface-2: light-dark(#f4f4f5, #18181b);
-  --color-surface-3: light-dark(#e4e4e7, #27272a);
-  --color-line: light-dark(#e4e4e7, #27272a);
-  --color-line-strong: light-dark(#d4d4d8, #3f3f46);
-  --color-ink: light-dark(#09090b, #fafafa);
-  --color-ink-2: light-dark(#3f3f46, #d4d4d8);
-  --color-muted: light-dark(#52525b, #a1a1aa);
-  --color-subtle: light-dark(#71717a, #71717a);
+  --radius-card: 0.375rem;
 
-  --color-accent: light-dark(#b45309, #f59e0b);
-  --color-accent-strong: light-dark(#92400e, #fbbf24);
-  --color-accent-soft: light-dark(#fef3c7, #f59e0b1f);
-  --color-accent-ink: light-dark(#fffbeb, #0c0a09);
-  --color-highlight: light-dark(#fde68a, #f59e0b38);
+  --color-canvas: light-dark(#f6f4ef, #141311);
+  --color-surface: light-dark(#fbfaf7, #1a1916);
+  --color-surface-2: light-dark(#efece5, #22201c);
+  --color-surface-3: light-dark(#e4e0d6, #2d2a25);
+  --color-line: light-dark(#e0dbd0, #2e2b26);
+  --color-line-strong: light-dark(#c9c2b3, #443f37);
+  --color-ink: light-dark(#1a1814, #f2efe8);
+  --color-ink-2: light-dark(#38342d, #d8d3c8);
+  --color-muted: light-dark(#5c574d, #aaa498);
+  --color-subtle: light-dark(#7a7469, #858074);
 
-  --color-ok: light-dark(#047857, #34d399);
-  --color-ok-soft: light-dark(#d1fae5, #34d3991f);
-  --color-warn: light-dark(#b45309, #fbbf24);
-  --color-warn-soft: light-dark(#fef3c7, #fbbf241f);
-  --color-danger: light-dark(#b91c1c, #f87171);
-  --color-danger-soft: light-dark(#fee2e2, #f871711f);
+  --color-accent: light-dark(#23439a, #93abee);
+  --color-accent-strong: light-dark(#172f70, #b9c8f5);
+  --color-accent-soft: light-dark(#e5e9f4, #93abee1f);
+  --color-accent-ink: light-dark(#ffffff, #10131d);
+  --color-highlight: light-dark(#f9e08a, #e9c34a40);
 
-  /* Route identities */
-  --color-route-semantic: light-dark(#6d28d9, #a78bfa);
-  --color-route-sql: light-dark(#0369a1, #38bdf8);
-  --color-route-hybrid: light-dark(#b45309, #f59e0b);
-  --color-route-general: light-dark(#52525b, #a1a1aa);
+  --color-ok: light-dark(#2f6b45, #7cc49a);
+  --color-ok-soft: light-dark(#e2eee5, #7cc49a1f);
+  --color-warn: light-dark(#9a5b0d, #e3b25a);
+  --color-warn-soft: light-dark(#f6ead3, #e3b25a1f);
+  --color-danger: light-dark(#a3271d, #ec8a7f);
+  --color-danger-soft: light-dark(#f6e1dd, #ec8a7f1f);
 
-  /* Chart palette (amber first, then zinc-friendly hues) */
-  --color-chart-1: light-dark(#d97706, #f59e0b);
-  --color-chart-2: light-dark(#0284c7, #38bdf8);
-  --color-chart-3: light-dark(#7c3aed, #a78bfa);
-  --color-chart-4: light-dark(#059669, #34d399);
-  --color-chart-5: light-dark(#db2777, #f472b6);
+  /* Route identities (only visible inside "Detalles técnicos") */
+  --color-route-semantic: light-dark(#6a4c93, #b9a1dc);
+  --color-route-sql: light-dark(#23439a, #93abee);
+  --color-route-hybrid: light-dark(#9a5b0d, #e3b25a);
+  --color-route-general: light-dark(#5c574d, #aaa498);
+
+  /* Chart palette: ink blue first, then muted print-friendly hues */
+  --color-chart-1: light-dark(#23439a, #93abee);
+  --color-chart-2: light-dark(#c2772a, #e3a65e);
+  --color-chart-3: light-dark(#4f7d6a, #8cc2aa);
+  --color-chart-4: light-dark(#a3271d, #ec8a7f);
+  --color-chart-5: light-dark(#6a4c93, #b9a1dc);
 
   --ease-lens: cubic-bezier(0.22, 1, 0.36, 1);
 
   --animate-lens-scan: lens-scan 2.4s var(--ease-lens) infinite;
-  --animate-pulse-dot: pulse-dot 1.8s ease-in-out infinite;
   --animate-shimmer: shimmer 1.6s linear infinite;
 
   @keyframes lens-scan {
@@ -84,15 +87,6 @@
       transform: translate(30%, 10%) scale(1.08);
     }
   }
-  @keyframes pulse-dot {
-    0%,
-    100% {
-      box-shadow: 0 0 0 0 color-mix(in oklab, currentColor 45%, transparent);
-    }
-    50% {
-      box-shadow: 0 0 0 6px color-mix(in oklab, currentColor 0%, transparent);
-    }
-  }
   @keyframes shimmer {
     from {
       background-position: -200% 0;
@@ -100,6 +94,21 @@
     to {
       background-position: 200% 0;
     }
+  }
+}
+
+@keyframes loading-dots {
+  0% {
+    content: '';
+  }
+  25% {
+    content: '.';
+  }
+  50% {
+    content: '..';
+  }
+  75% {
+    content: '...';
   }
 }
 
@@ -138,6 +147,12 @@
   h3 {
     text-wrap: balance;
   }
+  h1,
+  h2 {
+    font-family: var(--font-serif);
+    font-optical-sizing: auto;
+    letter-spacing: -0.01em;
+  }
   p {
     text-wrap: pretty;
   }
@@ -145,23 +160,22 @@
 
 @layer components {
   .num {
-    font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
-    letter-spacing: -0.01em;
   }
 
+  /* Small section label: plain sans, no all-caps tracking. */
   .eyebrow {
-    font-family: var(--font-mono);
-    font-size: 0.6875rem;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--color-subtle);
+    font-family: var(--font-sans);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    letter-spacing: 0;
+    color: var(--color-muted);
   }
 
   .card {
     background: var(--color-surface);
     border: 1px solid var(--color-line);
-    border-radius: 1rem;
+    border-radius: var(--radius-card);
   }
 
   /* Subtle editorial paper grid behind hero areas */
@@ -171,6 +185,28 @@
       linear-gradient(to bottom, color-mix(in oklab, var(--color-line) 70%, transparent) 1px, transparent 1px);
     background-size: 44px 44px;
     mask-image: radial-gradient(ellipse 70% 60% at 50% 35%, #000 30%, transparent 75%);
+  }
+
+  /* Text link with an understated underline */
+  .link {
+    color: var(--color-accent);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+    text-decoration-color: color-mix(in oklab, currentColor 40%, transparent);
+    transition: text-decoration-color 0.15s;
+    &:hover {
+      text-decoration-color: currentColor;
+    }
+  }
+
+  /* Animated ellipsis after the active loading step */
+  .loading-dots::after {
+    content: '';
+    display: inline-block;
+    width: 1.2em;
+    text-align: left;
+    animation: loading-dots 1.2s steps(4, end) infinite;
   }
 
   .skeleton {
@@ -196,8 +232,10 @@
 
   /* Grounded Spanish Markdown answer */
   .prose-answer {
-    font-size: 1.0625rem;
-    line-height: 1.75;
+    font-family: var(--font-serif);
+    font-optical-sizing: auto;
+    font-size: 1.1875rem;
+    line-height: 1.65;
     color: var(--color-ink-2);
 
     & > * + * {
@@ -207,7 +245,7 @@
     & h2,
     & h3 {
       color: var(--color-ink);
-      font-weight: 650;
+      font-weight: 600;
       line-height: 1.3;
       margin-top: 1.4em;
     }
@@ -256,7 +294,7 @@
       background: var(--color-surface-2);
       border: 1px solid var(--color-line);
       padding: 0.1em 0.35em;
-      border-radius: 0.3rem;
+      border-radius: 0.2rem;
     }
     & blockquote {
       border-left: 3px solid var(--color-accent);
@@ -265,6 +303,7 @@
     }
     & table {
       width: 100%;
+      font-family: var(--font-sans);
       font-size: 0.9rem;
       border-collapse: collapse;
     }
@@ -277,31 +316,11 @@
     & mark {
       background: var(--color-highlight);
       color: var(--color-ink);
-      padding: 0 0.15em;
-      border-radius: 0.2em;
-      font-family: var(--font-mono);
-      font-size: 0.92em;
+      padding: 0 0.12em;
+      border-radius: 0.1em;
+      box-decoration-break: clone;
       font-variant-numeric: tabular-nums;
     }
-  }
-
-  /* SQL highlighting tokens */
-  .sql-kw {
-    color: var(--color-route-sql);
-    font-weight: 600;
-  }
-  .sql-fn {
-    color: var(--color-route-semantic);
-  }
-  .sql-str {
-    color: var(--color-ok);
-  }
-  .sql-num {
-    color: var(--color-accent);
-  }
-  .sql-cmt {
-    color: var(--color-subtle);
-    font-style: italic;
   }
 }
 

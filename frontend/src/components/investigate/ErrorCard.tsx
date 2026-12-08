@@ -50,13 +50,13 @@ export function ErrorCard({ error, onRetry }: { error: ApiError; onRetry: () => 
     validation: {
       icon: AlertTriangle,
       tone: 'text-warn border-warn/30 bg-warn-soft',
-      title: 'Revisa el texto de tu pregunta (422)',
+      title: 'Revisa el texto de tu pregunta',
       body: 'La pregunta debe tener entre 3 y 1.000 caracteres. Ajústala en el buscador superior y vuelve a intentarlo.',
     },
     rate_limit: {
       icon: Clock,
       tone: 'text-warn border-warn/30 bg-warn-soft',
-      title: 'Vas muy rápido (429)',
+      title: 'Vas muy rápido',
       body:
         countdown > 0
           ? `Alcanzaste el límite temporal de consultas por minuto. Podrás reintentar en ${countdown} s.`
@@ -65,32 +65,32 @@ export function ErrorCard({ error, onRetry }: { error: ApiError; onRetry: () => 
     unavailable: {
       icon: RefreshCw,
       tone: 'text-warn border-warn/30 bg-warn-soft',
-      title: 'El motor se está calentando (503)',
-      body: 'El router de Gemini o el modelo de embeddings aún no termina de inicializarse. Estamos comprobando /health automáticamente.',
+      title: 'El servicio está arrancando',
+      body: 'Todavía se está preparando. Lo reintentamos automáticamente en cuanto esté listo.',
     },
     network: {
       icon: WifiOff,
       tone: 'text-danger border-danger/30 bg-danger-soft',
-      title: 'No hay conexión con la API local',
+      title: 'No hay conexión con el servidor',
       body: `No pudimos conectar con ${API_DISPLAY}. Asegúrate de que el contenedor Docker o uvicorn de FastAPI esté encendido.`,
     },
     timeout: {
       icon: Clock,
       tone: 'text-warn border-warn/30 bg-warn-soft',
       title: 'La consulta tardó demasiado',
-      body: 'El servidor superó el tiempo máximo de espera (90 s). Intenta acotar la pregunta a un año o departamento.',
+      body: 'Intenta acotar la pregunta a un año o a un departamento.',
     },
     bad_request: {
       icon: AlertTriangle,
       tone: 'text-danger border-danger/30 bg-danger-soft',
-      title: 'Consulta no admitida (400)',
-      body: 'El motor rechazó la consulta por sus reglas de seguridad o formato.',
+      title: 'No pudimos procesar esa pregunta',
+      body: 'Intenta reformularla, por ejemplo acotándola a un año, una entidad o un departamento.',
     },
     server: {
       icon: AlertTriangle,
       tone: 'text-danger border-danger/30 bg-danger-soft',
-      title: 'Error interno en el servidor (500)',
-      body: 'Ocurrió un problema inesperado al ejecutar la consulta en el backend.',
+      title: 'Algo salió mal',
+      body: 'Ocurrió un problema inesperado. Vuelve a intentarlo en unos segundos.',
     },
   }[error.kind]
 
@@ -99,7 +99,7 @@ export function ErrorCard({ error, onRetry }: { error: ApiError; onRetry: () => 
   return (
     <section role="alert" className="card p-6 sm:p-8">
       <div className="flex items-start gap-4">
-        <div className={`grid size-11 shrink-0 place-items-center rounded-xl border ${meta.tone}`}>
+        <div className={`grid size-11 shrink-0 place-items-center rounded-md border ${meta.tone}`}>
           <Icon className={`size-5 ${error.kind === 'unavailable' ? 'animate-spin' : ''}`} aria-hidden="true" />
         </div>
         <div className="min-w-0 flex-1 space-y-3">
@@ -115,7 +115,7 @@ export function ErrorCard({ error, onRetry }: { error: ApiError; onRetry: () => 
           )}
 
           {error.kind === 'network' && (
-            <div className="overflow-hidden rounded-xl border border-line bg-surface-2">
+            <div className="overflow-hidden rounded-md border border-line bg-surface-2">
               <div className="flex items-center justify-between border-b border-line px-3.5 py-2 text-xs text-muted">
                 <span className="inline-flex items-center gap-1.5 font-mono">
                   <Terminal className="size-3.5" aria-hidden="true" /> Levantar FastAPI en Docker
@@ -148,19 +148,19 @@ export function ErrorCard({ error, onRetry }: { error: ApiError; onRetry: () => 
                 type="button"
                 onClick={onRetry}
                 disabled={error.kind === 'rate_limit' && countdown > 0}
-                className="inline-flex items-center gap-2 rounded-xl bg-ink px-4 py-2 text-xs font-medium text-canvas transition-colors hover:bg-accent hover:text-accent-ink disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex items-center gap-2 rounded-md bg-ink px-4 py-2 text-xs font-medium text-canvas transition-colors hover:bg-accent hover:text-accent-ink disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <RefreshCw className="size-3.5" aria-hidden="true" />
-                {error.kind === 'rate_limit' && countdown > 0 ? `Reintentar en ${countdown} s` : 'Reintentar consulta'}
+                {error.kind === 'rate_limit' && countdown > 0 ? `Reintentar en ${countdown} s` : 'Reintentar'}
               </button>
             )}
             {error.kind === 'network' && (
               <button
                 type="button"
                 onClick={refresh}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
+                className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
               >
-                Verificar /health
+                Comprobar conexión
               </button>
             )}
           </div>

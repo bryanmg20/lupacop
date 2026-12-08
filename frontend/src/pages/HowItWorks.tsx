@@ -5,10 +5,7 @@ import {
   Database,
   Globe,
   Layers,
-  Lock,
-  Scale,
   Server,
-  ShieldCheck,
   Sparkles,
 } from 'lucide-react'
 import { useState } from 'react'
@@ -127,8 +124,7 @@ const NODES: PipelineNode[] = [
     subtitle: 'Híbrido RAG + Text-to-SQL',
     icon: Sparkles,
     metrics: [
-      { label: 'Evaluación', value: `${PROJECT_FACTS.evalPass}/${PROJECT_FACTS.evalTotal} (100%)` },
-      { label: 'SQL analítico', value: `${PROJECT_FACTS.analyticalMiB} MiB` },
+      { label: 'Modelo', value: 'Gemini Flash' },
       { label: 'Mediana', value: `${PROJECT_FACTS.medianLatencyS} s` },
     ],
     summary:
@@ -142,7 +138,7 @@ const NODES: PipelineNode[] = [
     id: 'api',
     step: '07',
     title: 'FastAPI + LupaCop Web',
-    subtitle: 'Expediente auditable',
+    subtitle: 'Respuesta verificable',
     icon: Server,
     metrics: [
       { label: 'Endpoints', value: 'GET /health · POST /ask' },
@@ -182,11 +178,11 @@ export default function HowItWorks() {
       {/* Header */}
       <header className="max-w-3xl space-y-3">
         <p className="eyebrow">Arquitectura e ingeniería de datos</p>
-        <h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
+        <h1 className="text-4xl font-medium text-ink sm:text-5xl">
           Cómo LupaCop convierte SECOP II en respuestas auditables
         </h1>
         <p className="text-base leading-relaxed text-muted">
-          Desde la API abierta de Socrata hasta el expediente en pantalla: un pipeline ELT en Google Cloud (BigQuery +
+          Desde la API abierta de Socrata hasta la respuesta en pantalla: un pipeline ELT en Google Cloud (BigQuery +
           GCS + dbt) combinado con búsqueda vectorial y Text-to-SQL protegido.
         </p>
       </header>
@@ -210,7 +206,7 @@ export default function HowItWorks() {
                   type="button"
                   onClick={() => setActiveId(node.id)}
                   aria-pressed={selected}
-                  className={`flex h-full w-full flex-col justify-between gap-3 rounded-xl border p-3.5 text-left transition-all ${
+                  className={`flex h-full w-full flex-col justify-between gap-3 rounded-md border p-3.5 text-left transition-all ${
                     selected
                       ? 'border-accent bg-accent-soft shadow-sm'
                       : 'border-line bg-surface hover:border-line-strong hover:bg-surface-2/60'
@@ -238,7 +234,7 @@ export default function HowItWorks() {
           <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
             <div className="space-y-4">
               <div className="flex items-center gap-3">
-                <div className="grid size-10 place-items-center rounded-xl border border-accent/40 bg-accent-soft text-accent">
+                <div className="grid size-10 place-items-center rounded-md border border-accent/40 bg-accent-soft text-accent">
                   <ActiveIcon className="size-5" aria-hidden="true" />
                 </div>
                 <div>
@@ -259,7 +255,7 @@ export default function HowItWorks() {
 
             <dl className="grid content-start gap-3 sm:grid-cols-3 lg:grid-cols-1">
               {active.metrics.map((m) => (
-                <div key={m.label} className="rounded-xl border border-line bg-surface-2/70 px-4 py-3">
+                <div key={m.label} className="rounded-md border border-line bg-surface-2/70 px-4 py-3">
                   <dt className="eyebrow">{m.label}</dt>
                   <dd className="num mt-1 text-base font-semibold text-ink">{m.value}</dd>
                 </div>
@@ -273,16 +269,13 @@ export default function HowItWorks() {
       <section aria-labelledby="guardrails-heading" className="space-y-6">
         <div>
           <p className="eyebrow mb-1.5">Defensa en profundidad</p>
-          <h2 id="guardrails-heading" className="text-2xl font-semibold tracking-tight text-ink">
+          <h2 id="guardrails-heading" className="text-2xl font-medium text-ink sm:text-3xl">
             Las 3 barreras contra costos desbocados y alucinaciones
           </h2>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-3">
-          <article className="card space-y-3 p-6">
-            <div className="grid size-10 place-items-center rounded-xl border border-line bg-surface-2 text-accent">
-              <Lock className="size-5" aria-hidden="true" />
-            </div>
+        <div className="grid gap-8 md:grid-cols-3">
+          <article className="space-y-3 border-t-2 border-ink pt-4">
             <h3 className="text-base font-semibold text-ink">1. Guardrails AST con sqlglot</h3>
             <p className="text-sm leading-relaxed text-muted">
               Cada consulta generada se parsea con <code className="font-mono text-xs text-ink-2">sqlglot</code>{' '}
@@ -293,10 +286,7 @@ export default function HowItWorks() {
             </p>
           </article>
 
-          <article className="card space-y-3 p-6">
-            <div className="grid size-10 place-items-center rounded-xl border border-line bg-surface-2 text-accent">
-              <Scale className="size-5" aria-hidden="true" />
-            </div>
+          <article className="space-y-3 border-t-2 border-ink pt-4">
             <h3 className="text-base font-semibold text-ink">2. Tope de costo en BigQuery</h3>
             <p className="text-sm leading-relaxed text-muted">
               Tanto <code className="font-mono text-xs text-ink-2">VECTOR_SEARCH</code> como Text-to-SQL imponen{' '}
@@ -306,10 +296,7 @@ export default function HowItWorks() {
             </p>
           </article>
 
-          <article className="card space-y-3 p-6">
-            <div className="grid size-10 place-items-center rounded-xl border border-line bg-surface-2 text-accent">
-              <ShieldCheck className="size-5" aria-hidden="true" />
-            </div>
+          <article className="space-y-3 border-t-2 border-ink pt-4">
             <h3 className="text-base font-semibold text-ink">3. Respuestas fundamentadas</h3>
             <p className="text-sm leading-relaxed text-muted">
               El prompt prohíbe inventar montos, fechas o URLs fuera de las salidas reales de BigQuery. Cada respuesta

@@ -1,28 +1,16 @@
-import { Check, LoaderCircle } from 'lucide-react'
+import { Check } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Lens } from '../Brand'
 
+/**
+ * Plain-language progress while /ask runs. The backend doesn't stream stages
+ * yet, so steps advance on a timer; they're worded generally enough to stay
+ * true whichever path the engine takes. The last step waits for the answer.
+ */
 const STAGES = [
-  {
-    atMs: 0,
-    title: 'Interpretando tu pregunta',
-    detail: 'Normalizando intención, entidades y rango temporal en español.',
-  },
-  {
-    atMs: 1800,
-    title: 'Router Gemini seleccionando estrategia',
-    detail: 'Decidiendo entre búsqueda semántica (VECTOR_SEARCH), Text-to-SQL o ambas.',
-  },
-  {
-    atMs: 4500,
-    title: 'Consultando BigQuery (gold.contracts)',
-    detail: 'Ejecutando búsqueda vectorial o SQL validado por sqlglot con tope de 500 MiB.',
-  },
-  {
-    atMs: 8500,
-    title: 'Verificando cifras y enlaces SECOP II',
-    detail: 'Consolidando tablas, gráficos y referencias verificables para el expediente.',
-  },
+  { atMs: 0, title: 'Entendiendo tu pregunta' },
+  { atMs: 2000, title: 'Buscando en los contratos de SECOP II' },
+  { atMs: 5000, title: 'Revisando las cifras' },
+  { atMs: 8500, title: 'Redactando la respuesta' },
 ]
 
 export function PipelineLoading({ question }: { question: string }) {
@@ -32,77 +20,48 @@ export function PipelineLoading({ question }: { question: string }) {
     const start = Date.now()
     const id = window.setInterval(() => {
       setElapsedMs(Date.now() - start)
-    }, 200)
+    }, 250)
     return () => window.clearInterval(id)
   }, [])
 
   const activeIdx = STAGES.reduce((acc, s, i) => (elapsedMs >= s.atMs ? i : acc), 0)
+  const seconds = Math.floor(elapsedMs / 1000)
 
   return (
-    <section
-      aria-live="polite"
-      aria-busy="true"
-      className="card relative overflow-hidden p-6 sm:p-8"
-    >
-      <div className="flex flex-col gap-6 sm:flex-row sm:items-start">
-        <div className="relative grid size-20 shrink-0 place-items-center rounded-2xl border border-line bg-surface-2">
-          <Lens scanning className="size-16" />
-        </div>
+    <section aria-live="polite" aria-busy="true" className="border-t-2 border-ink pt-6">
+      <h1 className="text-2xl font-medium text-ink sm:text-3xl">{question}</h1>
 
-        <div className="min-w-0 flex-1 space-y-5">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <div>
-              <p className="eyebrow">Armando expediente</p>
-              <h2 className="mt-1 text-lg font-semibold text-ink">{question}</h2>
-            </div>
-            <span className="num rounded-full border border-line bg-surface-2 px-2.5 py-1 text-xs text-muted">
-              {(elapsedMs / 1000).toFixed(1)} s
-            </span>
-          </div>
+      <ol className="mt-6 space-y-2.5">
+        {STAGES.map((stage, idx) => {
+          const done = idx < activeIdx
+          const active = idx === activeIdx
+          if (idx > activeIdx) return null
+          return (
+            <li
+              key={stage.title}
+              className={`flex items-center gap-3 text-[0.975rem] ${active ? 'text-ink' : 'text-muted'}`}
+            >
+              <span className="grid size-4 shrink-0 place-items-center" aria-hidden="true">
+                {done ? (
+                  <Check className="size-4 text-ok" />
+                ) : (
+                  <span className="size-2 animate-pulse rounded-full bg-accent" />
+                )}
+              </span>
+              <span>
+                {stage.title}
+                {active && <span className="loading-dots" aria-hidden="true" />}
+              </span>
+            </li>
+          )
+        })}
+      </ol>
 
-          <ol className="space-y-3">
-            {STAGES.map((stage, idx) => {
-              const done = idx < activeIdx
-              const active = idx === activeIdx
-              return (
-                <li
-                  key={stage.title}
-                  className={`flex items-start gap-3 transition-opacity duration-300 ${
-                    done || active ? 'opacity-100' : 'opacity-40'
-                  }`}
-                >
-                  <span
-                    className={`mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border text-[11px] ${
-                      done
-                        ? 'border-ok/40 bg-ok-soft text-ok'
-                        : active
-                          ? 'border-accent/50 bg-accent-soft text-accent'
-                          : 'border-line bg-surface-2 text-subtle'
-                    }`}
-                    aria-hidden="true"
-                  >
-                    {done ? (
-                      <Check className="size-3" />
-                    ) : active ? (
-                      <LoaderCircle className="size-3 animate-spin" />
-                    ) : (
-                      idx + 1
-                    )}
-                  </span>
-                  <div className="min-w-0">
-                    <p className={`text-sm font-medium ${active ? 'text-ink' : 'text-ink-2'}`}>{stage.title}</p>
-                    <p className="text-xs text-subtle">{stage.detail}</p>
-                  </div>
-                </li>
-              )
-            })}
-          </ol>
-
-          <p className="border-t border-line pt-3 text-xs text-subtle">
-            Etapas ilustrativas mientras el motor consulta los datos oficiales de SECOP II.
-          </p>
-        </div>
-      </div>
+      <p className="mt-6 text-sm text-subtle">
+        {seconds < 15
+          ? 'Suele tardar entre 5 y 15 segundos.'
+          : `Llevamos ${seconds} s. Las preguntas con varios filtros pueden tardar un poco más.`}
+      </p>
     </section>
   )
 }
