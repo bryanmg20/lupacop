@@ -130,3 +130,21 @@ def test_cors_headers_present():
         )
         assert res.status_code == 200
         assert res.headers["access-control-allow-origin"] == "https://lupacop.com"
+
+
+def test_health_returns_cached_contracts_count():
+    mock_table = MagicMock()
+    mock_table.num_rows = 312_450
+    mock_bq = MagicMock()
+    mock_bq.get_table.return_value = mock_table
+    mock_router = MagicMock()
+    mock_router.bq_client = mock_bq
+
+    app = create_app(settings=_test_settings(), router=mock_router)
+    with TestClient(app) as client:
+        r1 = client.get("/health")
+        r2 = client.get("/health")
+        assert r1.status_code == 200
+        assert r1.json()["contracts_count"] == 312_450
+        assert r2.json()["contracts_count"] == 312_450
+        assert mock_bq.get_table.call_count == 1
