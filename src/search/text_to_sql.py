@@ -1,3 +1,4 @@
+import os
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
@@ -10,7 +11,7 @@ from src.search.sql_guard import validate_and_sanitize_sql
 
 logger = get_logger(__name__)
 
-DEFAULT_MAX_BYTES_BILLED = 500 * 1024 * 1024  # 500 MiB
+DEFAULT_MAX_BYTES_BILLED = int(os.getenv("BQ_MAX_BYTES_BILLED", str(2 * 1024 * 1024 * 1024)))  # 2 GiB
 DEFAULT_MAX_LIMIT = 100
 
 

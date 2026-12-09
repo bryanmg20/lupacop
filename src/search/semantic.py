@@ -1,3 +1,4 @@
+import os
 import unicodedata
 from datetime import date
 from typing import Any
@@ -13,7 +14,7 @@ from src.logger import get_logger
 logger = get_logger(__name__)
 
 DEFAULT_CONTRACTS_TABLE = "contracts"
-DEFAULT_MAX_BYTES_BILLED = 500 * 1024 * 1024  # 500 MiB
+DEFAULT_MAX_BYTES_BILLED = int(os.getenv("BQ_MAX_BYTES_BILLED", str(2 * 1024 * 1024 * 1024)))  # 2 GiB
 MAX_TOP_K = 50
 
 _BOGOTA_ALIASES = {

@@ -73,7 +73,7 @@ def test_search_contracts_semantic_pushes_filters_and_formats_output():
     assert "department = @department" in sql
     assert "signing_date >= @year_start AND signing_date < @year_end" in sql
     assert "top_k => 10" in sql
-    assert job_config.maximum_bytes_billed == 500 * 1024 * 1024
+    assert job_config.maximum_bytes_billed == 2 * 1024 * 1024 * 1024
 
     params = {p.name: p.value if hasattr(p, "value") else p.values for p in job_config.query_parameters}
     assert params["department"] == "ANTIOQUIA"
