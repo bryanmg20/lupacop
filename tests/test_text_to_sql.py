@@ -122,7 +122,7 @@ def test_run_analytics_sql_executes_and_serializes_rows():
         "signing_month": "2026-03-01",
         "total_value": 987654321.25,
     }
-    assert mock_client.query.call_args.kwargs["job_config"].maximum_bytes_billed == 500 * 1024 * 1024
+    assert mock_client.query.call_args.kwargs["job_config"].maximum_bytes_billed == 2 * 1024 * 1024 * 1024
 
 
 def test_run_analytics_sql_blocks_injection_before_calling_bigquery():
