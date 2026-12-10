@@ -1,3 +1,4 @@
+import uuid
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
@@ -7,6 +8,7 @@ from api.cache import CacheEpochResolver, ResponseCache
 from api.config import Settings
 from api.main import create_app
 from api.rate_limit import DailyQuotaManager, DailyQuotaStore, InMemoryDailyQuotaStore, RateLimiter
+from api.telemetry import InMemoryQueryLogSink, QueryLogEvent, QueryLogSink, hash_visitor_id
 from src.router.schemas import AskResponse, ChartSeries, ChartSpec, ExecutionMetadata, SourceReference
 
 
@@ -409,3 +411,120 @@ def test_ask_fails_open_when_daily_quota_store_raises():
         res = client.post("/ask", json={"question": "Consulta protegida"})
         assert res.status_code == 200
         assert mock_router.ask.call_count == 1
+
+
+def test_ask_records_anonymous_telemetry_and_distinct_query_ids():
+    mock_router = MagicMock()
+    mock_router.ask.return_value = _sample_ask_response("¿Top departamentos 2026?")
+    sink = InMemoryQueryLogSink()
+
+    app = create_app(settings=_test_settings(), router=mock_router, query_log_sink=sink)
+    visitor_token = "11111111-2222-4333-8444-555555555555"
+    with TestClient(app) as client:
+        r1 = client.post(
+            "/ask",
+            json={"question": "¿Top departamentos 2026?"},
+            headers={"X-Visitor-Id": visitor_token, "X-Forwarded-For": "203.0.113.55"},
+        )
+        assert r1.status_code == 200
+        qid1 = r1.json()["metadata"]["query_id"]
+        assert str(uuid.UUID(qid1)) == qid1
+
+        r2 = client.post(
+            "/ask",
+            json={"question": "top departamentos 2026"},
+            headers={"X-Visitor-Id": visitor_token, "X-Forwarded-For": "203.0.113.55"},
+        )
+        assert r2.status_code == 200
+        qid2 = r2.json()["metadata"]["query_id"]
+        assert str(uuid.UUID(qid2)) == qid2
+        assert qid2 != qid1
+
+    assert len(sink.events) == 2
+    e1, e2 = sink.events
+    expected_hash = hash_visitor_id(visitor_token, salt="")
+    assert e1.query_id == qid1
+    assert e1.visitor_id_hash == expected_hash
+    assert e1.status == "ok"
+    assert e1.cached is False
+    assert e1.row_count == 2
+    assert visitor_token not in str(e1.to_row())
+    assert "203.0.113.55" not in str(e1.to_row())
+
+    assert e2.query_id == qid2
+    assert e2.visitor_id_hash == expected_hash
+    assert e2.status == "ok"
+    assert e2.cached is True
+    assert e2.row_count == 2
+
+
+def test_ask_records_rate_limited_and_error_telemetry_events():
+    mock_router = MagicMock()
+    mock_router.ask.side_effect = [ValueError("invalid"), RuntimeError("boom")]
+    sink = InMemoryQueryLogSink()
+    limiter = RateLimiter(max_requests=2, window_seconds=60)
+    quota = DailyQuotaManager(store=InMemoryDailyQuotaStore(), ip_limit=1, global_limit=10, bytes_limit=100_000_000)
+
+    app = create_app(
+        settings=_test_settings(),
+        router=mock_router,
+        rate_limiter=limiter,
+        daily_quota=quota,
+        query_log_sink=sink,
+    )
+    with TestClient(app) as client:
+        # 1) ValueError -> 400 + error/bad_request (daily slot refunded)
+        assert (
+            client.post(
+                "/ask", json={"question": "Pregunta mala"}, headers={"X-Forwarded-For": "203.0.113.1"}
+            ).status_code
+            == 400
+        )
+        # 2) RuntimeError -> 500 + error/internal_error (daily slot refunded)
+        assert (
+            client.post(
+                "/ask", json={"question": "Pregunta falla"}, headers={"X-Forwarded-For": "203.0.113.1"}
+            ).status_code
+            == 500
+        )
+        # 3) Burst 429 on 3rd request within minute (limiter max_requests=2)
+        assert (
+            client.post(
+                "/ask", json={"question": "Pregunta burst"}, headers={"X-Forwarded-For": "203.0.113.1"}
+            ).status_code
+            == 429
+        )
+
+    # Fresh limiter, daily_ip cap reached on second call
+    sink2 = InMemoryQueryLogSink()
+    mock_router2 = MagicMock()
+    mock_router2.ask.return_value = _sample_ask_response("Ok")
+    quota2 = DailyQuotaManager(store=InMemoryDailyQuotaStore(), ip_limit=1, global_limit=10, bytes_limit=100_000_000)
+    app2 = create_app(settings=_test_settings(), router=mock_router2, daily_quota=quota2, query_log_sink=sink2)
+    with TestClient(app2) as client:
+        assert client.post("/ask", json={"question": "Primera válida"}).status_code == 200
+        assert client.post("/ask", json={"question": "Segunda bloqueada"}).status_code == 429
+
+    assert [(e.status, e.error_code) for e in sink.events] == [
+        ("error", "bad_request"),
+        ("error", "internal_error"),
+        ("rate_limited", "burst"),
+    ]
+    assert [(e.status, e.error_code) for e in sink2.events] == [
+        ("ok", None),
+        ("rate_limited", "daily_ip"),
+    ]
+
+
+def test_ask_succeeds_even_when_telemetry_sink_raises():
+    class _BrokenSink(QueryLogSink):
+        def record(self, event: QueryLogEvent) -> None:
+            raise RuntimeError("bigquery down")
+
+    mock_router = MagicMock()
+    mock_router.ask.return_value = _sample_ask_response("Consulta resiliente")
+    app = create_app(settings=_test_settings(), router=mock_router, query_log_sink=_BrokenSink())
+    with TestClient(app) as client:
+        res = client.post("/ask", json={"question": "Consulta resiliente"})
+        assert res.status_code == 200
+        assert res.json()["metadata"]["query_id"] is not None

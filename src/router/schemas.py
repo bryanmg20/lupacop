@@ -43,6 +43,7 @@ class ExecutionMetadata(BaseModel):
     latency_ms: int = 0
     cached: bool = False
     cached_at: str | None = None
+    query_id: str | None = None
 
 
 class AskResponse(BaseModel):

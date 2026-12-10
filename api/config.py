@@ -54,11 +54,17 @@ class Settings:
     quota_backend: str = "memory"
     firestore_quota_collection: str = "daily_quotas"
     trusted_proxy_hops: int = 1
+    telemetry_enabled: bool = True
+    telemetry_backend: str = "noop"
+    telemetry_bq_dataset: str = "raw"
+    telemetry_bq_table: str = "query_logs"
+    telemetry_visitor_salt: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
         cache_backend = _clean_env("CACHE_BACKEND", "memory").lower() or "memory"
         quota_backend = _clean_env("QUOTA_BACKEND", "memory").lower() or "memory"
+        telemetry_backend = _clean_env("TELEMETRY_BACKEND", "noop").lower() or "noop"
         return cls(
             gcp_project_id=_clean_env("GCP_PROJECT_ID", "lupacop-data"),
             gcp_region=_clean_env("GCP_REGION", "us-central1"),
@@ -82,4 +88,9 @@ class Settings:
             quota_backend=quota_backend,
             firestore_quota_collection=_clean_env("FIRESTORE_QUOTA_COLLECTION", "daily_quotas"),
             trusted_proxy_hops=int(_clean_env("TRUSTED_PROXY_HOPS", "1")),
+            telemetry_enabled=_parse_bool(_clean_env("TELEMETRY_ENABLED") or None, default=True),
+            telemetry_backend=telemetry_backend,
+            telemetry_bq_dataset=_clean_env("TELEMETRY_BQ_DATASET", "raw"),
+            telemetry_bq_table=_clean_env("TELEMETRY_BQ_TABLE", "query_logs"),
+            telemetry_visitor_salt=_clean_env("TELEMETRY_VISITOR_SALT", ""),
         )

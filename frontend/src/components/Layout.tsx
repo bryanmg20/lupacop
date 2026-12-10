@@ -88,7 +88,8 @@ export function Layout() {
           <p className="max-w-xl leading-relaxed">
             Datos abiertos de <strong className="font-medium text-muted">SECOP II</strong> (Colombia Compra
             Eficiente). Las respuestas se redactan con IA: verifica siempre en la fuente oficial. LupaCop no es un
-            sitio oficial del Estado colombiano.
+            sitio oficial del Estado colombiano. Las consultas se registran de forma anónima para mejorar LupaCop (sin
+            datos personales ni IPs).
           </p>
           <p className="shrink-0">Proyecto independiente · código abierto</p>
         </div>

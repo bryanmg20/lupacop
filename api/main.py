@@ -4,13 +4,24 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 
 from api.cache import CacheEpochResolver, ResponseCache, build_cache_key, build_response_cache
 from api.config import Settings
 from api.rate_limit import DailyQuotaDecision, DailyQuotaManager, RateLimiter, build_daily_quota_manager
 from api.schemas import AskRequest, AskResponse, HealthResponse
+from api.telemetry import (
+    BigQueryQueryLogSink,
+    QueryLogEvent,
+    QueryLogSink,
+    TelemetryStatus,
+    build_query_log_sink,
+    generate_query_id,
+    hash_visitor_id,
+    record_event_safely,
+    utc_now_iso,
+)
 from src.bq_client import get_bq_client
 from src.embeddings.model import DEFAULT_EMBEDDING_MODEL, get_embedding_model
 from src.logger import get_logger
@@ -40,6 +51,7 @@ def create_app(
     response_cache: ResponseCache | None = None,
     epoch_resolver: CacheEpochResolver | None = None,
     daily_quota: DailyQuotaManager | None = None,
+    query_log_sink: QueryLogSink | None = None,
 ) -> FastAPI:
     """Create and configure the LupaCop FastAPI application."""
     resolved_settings = settings or Settings.from_env()
@@ -50,6 +62,11 @@ def create_app(
     )
     resolved_cache = response_cache if response_cache is not None else build_response_cache(resolved_settings)
     resolved_daily_quota = daily_quota if daily_quota is not None else build_daily_quota_manager(resolved_settings)
+    resolved_log_sink = (
+        query_log_sink
+        if query_log_sink is not None
+        else build_query_log_sink(resolved_settings, bq_client=getattr(router, "bq_client", None))
+    )
     resolved_epoch_resolver = epoch_resolver or CacheEpochResolver(
         bq_client=getattr(router, "bq_client", None),
         project_id=resolved_settings.gcp_project_id,
@@ -85,6 +102,8 @@ def create_app(
                 application.state.bq_client = bq_client
                 if epoch_resolver is None:
                     resolved_epoch_resolver.set_bq_client(bq_client)
+                if query_log_sink is None and isinstance(resolved_log_sink, BigQueryQueryLogSink):
+                    resolved_log_sink.set_bq_client(bq_client)
                 application.state.router = HybridQueryRouter(
                     genai_client=genai_client,
                     bq_client=bq_client,
@@ -110,6 +129,7 @@ def create_app(
     application.state.response_cache = resolved_cache
     application.state.epoch_resolver = resolved_epoch_resolver
     application.state.daily_quota = resolved_daily_quota
+    application.state.query_log_sink = resolved_log_sink
 
     application.add_middleware(
         CORSMiddleware,
@@ -125,9 +145,6 @@ def create_app(
             "X-RateLimit-Reset",
         ],
     )
-
-    def _enforce_rate_limit(request: Request) -> None:
-        resolved_limiter.check(request)
 
     @application.get("/health", response_model=HealthResponse, tags=["Health"])
     async def health(request: Request) -> HealthResponse:
@@ -164,12 +181,64 @@ def create_app(
         "/ask",
         response_model=AskResponse,
         tags=["Query"],
-        dependencies=[Depends(_enforce_rate_limit)],
     )
-    async def ask(payload: AskRequest, request: Request, http_response: Response) -> AskResponse:
+    async def ask(
+        payload: AskRequest,
+        request: Request,
+        http_response: Response,
+        background_tasks: BackgroundTasks,
+    ) -> AskResponse:
+        request_started = time.monotonic()
+        query_id = generate_query_id()
+        visitor_id_hash = hash_visitor_id(
+            request.headers.get("x-visitor-id"),
+            salt=resolved_settings.telemetry_visitor_salt,
+        )
+        active_sink: QueryLogSink | None = getattr(request.app.state, "query_log_sink", None)
+
+        def _make_event(
+            *,
+            event_status: TelemetryStatus,
+            route: str | None = None,
+            row_count: int = 0,
+            cached: bool = False,
+            latency_ms: int | None = None,
+            error_code: str | None = None,
+        ) -> QueryLogEvent:
+            elapsed_ms = (
+                max(0, round((time.monotonic() - request_started) * 1000)) if latency_ms is None else latency_ms
+            )
+            return QueryLogEvent(
+                query_id=query_id,
+                visitor_id_hash=visitor_id_hash,
+                question=payload.question,
+                route=route,
+                row_count=row_count,
+                cached=cached,
+                latency_ms=elapsed_ms,
+                status=event_status,
+                error_code=error_code,
+                created_at=utc_now_iso(),
+            )
+
+        try:
+            resolved_limiter.check(request)
+        except HTTPException:
+            await asyncio.to_thread(
+                record_event_safely,
+                active_sink,
+                _make_event(event_status="rate_limited", error_code="burst"),
+            )
+            raise
+
         active_router: HybridQueryRouter | None = getattr(request.app.state, "router", None)
         if active_router is None:
             detail = getattr(request.app.state, "startup_error", None) or "Query router is not configured."
+            await asyncio.to_thread(
+                record_event_safely,
+                active_sink,
+                _make_event(event_status="error", error_code="router_unavailable"),
+            )
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=detail,
@@ -193,20 +262,40 @@ def create_app(
                 latency_ms = max(0, round((time.monotonic() - started_at) * 1000))
                 cached_metadata = hit.response.metadata.model_copy(
                     update={
+                        "query_id": query_id,
                         "cached": True,
                         "cached_at": hit.cached_at,
                         "bytes_billed": 0,
                         "latency_ms": latency_ms,
                     }
                 )
-                return hit.response.model_copy(update={"metadata": cached_metadata})
+                cached_response = hit.response.model_copy(update={"metadata": cached_metadata})
+                row_count = len(cached_response.table) if cached_response.table else len(cached_response.sources)
+                background_tasks.add_task(
+                    record_event_safely,
+                    active_sink,
+                    _make_event(
+                        event_status="ok",
+                        route=cached_response.metadata.route,
+                        row_count=row_count,
+                        cached=True,
+                        latency_ms=latency_ms,
+                    ),
+                )
+                return cached_response
 
         active_daily_quota: DailyQuotaManager | None = getattr(request.app.state, "daily_quota", None)
         quota_decision: DailyQuotaDecision | None = None
         if active_daily_quota is not None:
             try:
                 quota_decision = await asyncio.to_thread(active_daily_quota.consume_or_raise, request)
-            except HTTPException:
+            except HTTPException as exc:
+                scope = (exc.headers or {}).get("X-RateLimit-Scope", "daily_global")
+                await asyncio.to_thread(
+                    record_event_safely,
+                    active_sink,
+                    _make_event(event_status="rate_limited", error_code=scope),
+                )
                 raise
             except Exception as exc:
                 logger.warning("Daily quota check failed; proceeding fail-open: %s", exc)
@@ -227,9 +316,19 @@ def create_app(
             response = await asyncio.to_thread(active_router.ask, payload.question)
         except ValueError as exc:
             await _release_reserved_slot()
+            await asyncio.to_thread(
+                record_event_safely,
+                active_sink,
+                _make_event(event_status="error", error_code="bad_request"),
+            )
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         except Exception as exc:
             await _release_reserved_slot()
+            await asyncio.to_thread(
+                record_event_safely,
+                active_sink,
+                _make_event(event_status="error", error_code="internal_error"),
+            )
             logger.exception("Error processing /ask request.")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -247,7 +346,7 @@ def create_app(
                 logger.warning("Daily quota bytes accounting failed: %s", exc)
             http_response.headers.update(active_daily_quota.build_response_headers(quota_decision))
 
-        fresh_metadata = response.metadata.model_copy(update={"cached": False, "cached_at": None})
+        fresh_metadata = response.metadata.model_copy(update={"query_id": query_id, "cached": False, "cached_at": None})
         fresh_response = response.model_copy(update={"metadata": fresh_metadata})
 
         if active_cache is not None and cache_key is not None:
@@ -255,6 +354,19 @@ def create_app(
                 await asyncio.to_thread(active_cache.set, cache_key, fresh_response, epoch=epoch)
             except Exception as exc:
                 logger.warning("Cache store failed; returning fresh response: %s", exc)
+
+        row_count = len(fresh_response.table) if fresh_response.table else len(fresh_response.sources)
+        background_tasks.add_task(
+            record_event_safely,
+            active_sink,
+            _make_event(
+                event_status="ok",
+                route=fresh_response.metadata.route,
+                row_count=row_count,
+                cached=False,
+                latency_ms=fresh_response.metadata.latency_ms,
+            ),
+        )
 
         return fresh_response
 

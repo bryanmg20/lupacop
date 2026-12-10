@@ -1,4 +1,5 @@
 import type { AskResponse, HealthResponse } from './types'
+import { getVisitorId } from './visitor'
 
 const RAW_BASE = (import.meta.env.VITE_API_URL as string | undefined)?.trim()
 /** Absolute FastAPI URL in production, Vite dev proxy (`/api`) locally. */
@@ -215,7 +216,10 @@ export function ask(
     '/ask',
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Visitor-Id': getVisitorId(),
+      },
       body: JSON.stringify(body),
     },
     ASK_TIMEOUT_MS,

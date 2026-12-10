@@ -141,10 +141,18 @@ export function SearchBar({
           )}
         </button>
       </div>
-      <div className="mt-2 flex min-h-5 items-center justify-between gap-4 px-2 text-xs">
-        <span id={errorId} className="text-danger" role={showError ? 'alert' : undefined}>
-          {showError ? error : ''}
-        </span>
+      <div className="mt-2 flex min-h-5 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-2 text-xs">
+        {showError ? (
+          <span id={errorId} className="text-danger" role="alert">
+            {error}
+          </span>
+        ) : hero ? (
+          <span className="text-subtle">
+            Las consultas se registran de forma anónima para mejorar LupaCop.
+          </span>
+        ) : (
+          <span />
+        )}
         <span className="flex items-center gap-3 text-subtle">
           {nearLimit && (
             <span id={counterId} className={`num ${normalized.length > QUESTION_MAX ? 'text-danger' : ''}`}>
