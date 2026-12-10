@@ -1,7 +1,9 @@
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 
+from api.cache import CacheEpochResolver, ResponseCache
 from api.config import Settings
 from api.main import create_app
 from api.rate_limit import RateLimiter
@@ -148,3 +150,100 @@ def test_health_returns_cached_contracts_count():
         assert r1.json()["contracts_count"] == 312_450
         assert r2.json()["contracts_count"] == 312_450
         assert mock_bq.get_table.call_count == 1
+
+
+def test_ask_response_cache_hit_and_normalization():
+    mock_router = MagicMock()
+    mock_router.ask.return_value = _sample_ask_response("¿Top departamentos 2026?")
+
+    app = create_app(settings=_test_settings(), router=mock_router)
+    with TestClient(app) as client:
+        first = client.post("/ask", json={"question": "¿Top departamentos 2026?"})
+        assert first.status_code == 200
+        first_body = first.json()
+        assert first_body["metadata"]["cached"] is False
+        assert first_body["metadata"]["cached_at"] is None
+        assert first_body["metadata"]["bytes_billed"] == 10_485_760
+
+        second = client.post("/ask", json={"question": "  top   departamentos 2026 "})
+        assert second.status_code == 200
+        second_body = second.json()
+        assert mock_router.ask.call_count == 1
+        assert second_body["metadata"]["cached"] is True
+        assert second_body["metadata"]["cached_at"] is not None
+        assert second_body["metadata"]["bytes_billed"] == 0
+        assert second_body["metadata"]["latency_ms"] < 50
+
+
+def test_ask_bypass_cache_refreshes_entry():
+    mock_router = MagicMock()
+    first_resp = _sample_ask_response("Contratos PAE")
+    second_resp = _sample_ask_response("Contratos PAE").model_copy(update={"answer": "Versión actualizada."})
+    mock_router.ask.side_effect = [first_resp, second_resp]
+
+    app = create_app(settings=_test_settings(), router=mock_router)
+    with TestClient(app) as client:
+        r1 = client.post("/ask", json={"question": "Contratos PAE"})
+        assert r1.status_code == 200
+        assert r1.json()["answer"] == "Bogotá lidera la contratación pública en 2026."
+
+        r2 = client.post("/ask", json={"question": "Contratos PAE", "bypass_cache": True})
+        assert r2.status_code == 200
+        assert r2.json()["answer"] == "Versión actualizada."
+        assert r2.json()["metadata"]["cached"] is False
+        assert mock_router.ask.call_count == 2
+
+        r3 = client.post("/ask", json={"question": "Contratos PAE"})
+        assert r3.status_code == 200
+        assert r3.json()["answer"] == "Versión actualizada."
+        assert r3.json()["metadata"]["cached"] is True
+        assert mock_router.ask.call_count == 2
+
+
+def test_ask_cache_invalidates_when_epoch_changes():
+    mock_table_t1 = MagicMock()
+    mock_table_t1.modified = datetime(2026, 12, 10, 5, 0, tzinfo=timezone.utc)
+    mock_table_t2 = MagicMock()
+    mock_table_t2.modified = datetime(2026, 12, 11, 5, 0, tzinfo=timezone.utc)
+
+    mock_bq = MagicMock()
+    mock_bq.get_table.side_effect = [mock_table_t1, mock_table_t2]
+
+    mock_router = MagicMock()
+    mock_router.bq_client = mock_bq
+    mock_router.ask.side_effect = [
+        _sample_ask_response("Resumen anual"),
+        _sample_ask_response("Resumen anual").model_copy(update={"answer": "Con corte del 11 de diciembre."}),
+    ]
+
+    resolver = CacheEpochResolver(bq_client=mock_bq, project_id="lupacop-data", refresh_seconds=0)
+    app = create_app(settings=_test_settings(), router=mock_router, epoch_resolver=resolver)
+    with TestClient(app) as client:
+        r1 = client.post("/ask", json={"question": "Resumen anual"})
+        assert r1.status_code == 200
+        assert r1.json()["metadata"]["cached"] is False
+
+        r2 = client.post("/ask", json={"question": "Resumen anual"})
+        assert r2.status_code == 200
+        assert r2.json()["answer"] == "Con corte del 11 de diciembre."
+        assert r2.json()["metadata"]["cached"] is False
+        assert mock_router.ask.call_count == 2
+
+
+def test_ask_fails_open_when_cache_raises():
+    class _BrokenCache(ResponseCache):
+        def get(self, key: str, *, epoch: str):
+            raise RuntimeError("cache read failure")
+
+        def set(self, key: str, response, *, epoch: str, ttl_seconds=None) -> str:
+            raise RuntimeError("cache write failure")
+
+    mock_router = MagicMock()
+    mock_router.ask.return_value = _sample_ask_response("Contratos vigentes")
+
+    app = create_app(settings=_test_settings(), router=mock_router, response_cache=_BrokenCache())
+    with TestClient(app) as client:
+        res = client.post("/ask", json={"question": "Contratos vigentes"})
+        assert res.status_code == 200
+        assert res.json()["metadata"]["cached"] is False
+        assert mock_router.ask.call_count == 1

@@ -29,6 +29,9 @@ docker build -f api/Dockerfile -t lupacop-api:local .
 docker run --rm -p 8080:8080 \
   -e GCP_PROJECT_ID=lupacop-data \
   -e GEMINI_API_KEY="$GEMINI_API_KEY" \
+  -e CACHE_ENABLED=true \
+  -e CACHE_BACKEND=memory \
+  -e CACHE_TTL_SECONDS=86400 \
   lupacop-api:local
 ```
 

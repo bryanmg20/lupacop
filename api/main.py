@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 
+from api.cache import CacheEpochResolver, ResponseCache, build_cache_key, build_response_cache
 from api.config import Settings
 from api.rate_limit import RateLimiter
 from api.schemas import AskRequest, AskResponse, HealthResponse
@@ -36,12 +37,21 @@ def create_app(
     settings: Settings | None = None,
     router: HybridQueryRouter | None = None,
     rate_limiter: RateLimiter | None = None,
+    response_cache: ResponseCache | None = None,
+    epoch_resolver: CacheEpochResolver | None = None,
 ) -> FastAPI:
     """Create and configure the LupaCop FastAPI application."""
     resolved_settings = settings or Settings.from_env()
     resolved_limiter = rate_limiter or RateLimiter(
         max_requests=resolved_settings.rate_limit_requests,
         window_seconds=resolved_settings.rate_limit_window_seconds,
+    )
+    resolved_cache = response_cache if response_cache is not None else build_response_cache(resolved_settings)
+    resolved_epoch_resolver = epoch_resolver or CacheEpochResolver(
+        bq_client=getattr(router, "bq_client", None),
+        project_id=resolved_settings.gcp_project_id,
+        static_epoch=resolved_settings.cache_epoch,
+        refresh_seconds=resolved_settings.cache_epoch_refresh_seconds,
     )
 
     @asynccontextmanager
@@ -70,6 +80,8 @@ def create_app(
                 genai_client = get_genai_client()
                 bq_client = get_bq_client(project_id=resolved_settings.gcp_project_id)
                 application.state.bq_client = bq_client
+                if epoch_resolver is None:
+                    resolved_epoch_resolver.set_bq_client(bq_client)
                 application.state.router = HybridQueryRouter(
                     genai_client=genai_client,
                     bq_client=bq_client,
@@ -92,6 +104,8 @@ def create_app(
 
     application.state.settings = resolved_settings
     application.state.rate_limiter = resolved_limiter
+    application.state.response_cache = resolved_cache
+    application.state.epoch_resolver = resolved_epoch_resolver
 
     application.add_middleware(
         CORSMiddleware,
@@ -150,8 +164,34 @@ def create_app(
                 detail=detail,
             )
 
+        active_cache: ResponseCache | None = getattr(request.app.state, "response_cache", None)
+        active_epoch_resolver: CacheEpochResolver | None = getattr(request.app.state, "epoch_resolver", None)
+        cache_key = build_cache_key(payload.question) if active_cache is not None else None
+        epoch = "default"
+        if active_cache is not None and active_epoch_resolver is not None:
+            epoch = await asyncio.to_thread(active_epoch_resolver.get_epoch)
+
+        if active_cache is not None and cache_key is not None and not payload.bypass_cache:
+            started_at = time.monotonic()
+            try:
+                hit = await asyncio.to_thread(active_cache.get, cache_key, epoch=epoch)
+            except Exception as exc:
+                logger.warning("Cache lookup failed; proceeding without cache: %s", exc)
+                hit = None
+            if hit is not None:
+                latency_ms = max(0, round((time.monotonic() - started_at) * 1000))
+                cached_metadata = hit.response.metadata.model_copy(
+                    update={
+                        "cached": True,
+                        "cached_at": hit.cached_at,
+                        "bytes_billed": 0,
+                        "latency_ms": latency_ms,
+                    }
+                )
+                return hit.response.model_copy(update={"metadata": cached_metadata})
+
         try:
-            return await asyncio.to_thread(active_router.ask, payload.question)
+            response = await asyncio.to_thread(active_router.ask, payload.question)
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         except Exception as exc:
@@ -160,6 +200,17 @@ def create_app(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Failed to process procurement query.",
             ) from exc
+
+        fresh_metadata = response.metadata.model_copy(update={"cached": False, "cached_at": None})
+        fresh_response = response.model_copy(update={"metadata": fresh_metadata})
+
+        if active_cache is not None and cache_key is not None:
+            try:
+                await asyncio.to_thread(active_cache.set, cache_key, fresh_response, epoch=epoch)
+            except Exception as exc:
+                logger.warning("Cache store failed; returning fresh response: %s", exc)
+
+        return fresh_response
 
     return application
 
