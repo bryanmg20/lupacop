@@ -12,7 +12,12 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { slugify } from '../../lib/export'
+import {
+  EXPORT_NEUTRAL_DISCLAIMER,
+  EXPORT_SOURCE_ATTRIBUTION,
+  buildExportAttribution,
+  slugify,
+} from '../../lib/export'
 import {
   columnLabel,
   formatAxisValue,
@@ -117,6 +122,10 @@ export function ChartView({
     // Inline computed CSS vars so standalone SVG renders properly on canvas.
     const rootStyle = getComputedStyle(document.documentElement)
     const bg = rootStyle.getPropertyValue('--color-surface').trim() || '#ffffff'
+    const ink = rootStyle.getPropertyValue('--color-ink').trim() || '#18181b'
+    const muted = rootStyle.getPropertyValue('--color-muted').trim() || '#52525b'
+    const subtle = rootStyle.getPropertyValue('--color-subtle').trim() || '#71717a'
+    const line = rootStyle.getPropertyValue('--color-line').trim() || '#e4e4e7'
     const rawSvg = new XMLSerializer()
       .serializeToString(clone)
       .replace(/var\((--[a-z0-9-]+)\)/gi, (_, name: string) => rootStyle.getPropertyValue(name).trim() || '#71717a')
@@ -126,15 +135,53 @@ export function ChartView({
     const url = URL.createObjectURL(blob)
     img.onload = () => {
       const scale = 2
+      const padX = 24
+      const headerHeight = 44
+      const footerHeight = 56
+      const totalWidth = Math.max(rect.width + padX * 2, 520)
+      const totalHeight = headerHeight + rect.height + footerHeight
+      const chartOffsetX = Math.max(padX, (totalWidth - rect.width) / 2)
+
       const canvas = document.createElement('canvas')
-      canvas.width = rect.width * scale
-      canvas.height = rect.height * scale
+      canvas.width = totalWidth * scale
+      canvas.height = totalHeight * scale
       const ctx = canvas.getContext('2d')
       if (ctx) {
         ctx.scale(scale, scale)
         ctx.fillStyle = bg
-        ctx.fillRect(0, 0, rect.width, rect.height)
-        ctx.drawImage(img, 0, 0, rect.width, rect.height)
+        ctx.fillRect(0, 0, totalWidth, totalHeight)
+
+        // Header: chart title
+        ctx.fillStyle = ink
+        ctx.font = '600 14px system-ui, -apple-system, sans-serif'
+        const maxTextWidth = totalWidth - padX * 2
+        let titleText = spec.title
+        while (titleText.length > 3 && ctx.measureText(titleText).width > maxTextWidth) {
+          titleText = `${titleText.slice(0, -4).trimEnd()}…`
+        }
+        ctx.fillText(titleText, padX, 28)
+
+        // Chart SVG
+        ctx.drawImage(img, chartOffsetX, headerHeight, rect.width, rect.height)
+
+        // Footer: divider, official source + date, and neutral disclaimer
+        const dividerY = headerHeight + rect.height + 10
+        ctx.strokeStyle = line
+        ctx.lineWidth = 1
+        ctx.beginPath()
+        ctx.moveTo(padX, dividerY)
+        ctx.lineTo(totalWidth - padX, dividerY)
+        ctx.stroke()
+
+        const { sourceLine, disclaimerLine } = buildExportAttribution()
+        ctx.fillStyle = muted
+        ctx.font = '500 11px system-ui, -apple-system, sans-serif'
+        ctx.fillText(sourceLine, padX, dividerY + 18, maxTextWidth)
+
+        ctx.fillStyle = subtle
+        ctx.font = '400 10.5px system-ui, -apple-system, sans-serif'
+        ctx.fillText(disclaimerLine, padX, dividerY + 34, maxTextWidth)
+
         const a = document.createElement('a')
         a.download = `lupacop-${slugify(question)}.png`
         a.href = canvas.toDataURL('image/png')
@@ -347,7 +394,7 @@ export function ChartView({
       <div className="hidden print:block">{renderChart({ width: 640, height: 300 })}</div>
 
       <p className="border-t border-line pt-2.5 text-xs text-subtle">
-        Fuente: SECOP II · Colombia Compra Eficiente
+        {EXPORT_SOURCE_ATTRIBUTION} · {EXPORT_NEUTRAL_DISCLAIMER}
       </p>
     </div>
   )

@@ -1,19 +1,25 @@
 import { ArrowRight } from 'lucide-react'
-import { Link, useNavigate } from 'react-router'
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
 import { RecentGrid } from '../components/History'
 import { MagnifierField } from '../components/MagnifierField'
 import { SearchBar } from '../components/SearchBar'
 import { useHealth } from '../hooks/useHealth'
 import { EXAMPLES, EXAMPLE_GROUPS, PROJECT_FACTS } from '../lib/content'
 import { formatInt } from '../lib/format'
-import { investigateHref, withViewTransition } from '../lib/routes'
+import { investigateHref, parseInitialQueryRedirect, withViewTransition } from '../lib/routes'
 
-/** Short, hand-picked prompts shown right under the search box. */
-const QUICK_PROMPTS = [EXAMPLES[2], EXAMPLES[0], EXAMPLES[4]]
+/** Short, hand-picked prompts for data journalists and citizen oversight (*veedurías*). */
+const QUICK_PROMPTS = [EXAMPLES[3], EXAMPLES[4], EXAMPLES[0]]
 
 export function Home() {
   const navigate = useNavigate()
+  const [params] = useSearchParams()
   const { health } = useHealth()
+
+  const redirectTarget = parseInitialQueryRedirect(params.toString())
+  if (redirectTarget) {
+    return <Navigate to={redirectTarget} replace />
+  }
 
   const contractsCount =
     (health.status === 'ok' || health.status === 'degraded') && health.data.contracts_count
@@ -44,18 +50,19 @@ export function Home() {
 
         <div className="relative mx-auto flex max-w-4xl flex-col items-center px-5 pt-14 pb-14 text-center sm:pt-20 sm:pb-16">
           <p className="text-sm font-medium text-muted">
-            SECOP II · Contratación electrónica de Colombia
+            Para periodistas de datos, veedurías ciudadanas e investigadores · SECOP II
           </p>
 
           <h1 className="mt-4 max-w-3xl text-[2.6rem] leading-[1.05] font-medium text-ink sm:text-6xl">
-            Pregúntale a la contratación pública
+            Investiga la contratación pública con cifras verificables
           </h1>
 
           <p className="mt-5 max-w-2xl text-lg leading-relaxed text-ink-2">
-            Escribe tu pregunta como se la harías a alguien que conoce los datos. LupaCop consulta{' '}
-            <span className="num font-medium text-ink">{formatInt(contractsCount)}</span> contratos de{' '}
-            <strong className="font-medium text-ink">SECOP II (contratación electrónica)</strong> y te responde con
-            cifras, gráficos y el enlace a cada proceso para que lo verifiques.
+            Haz preguntas en español sobre{' '}
+            <span className="num font-medium text-ink">{formatInt(contractsCount)}</span>{' '}
+            <strong className="font-medium text-ink">contratos electrónicos firmados en SECOP II</strong>. LupaCop
+            responde con cifras trazables, gráficos exportables y el enlace oficial a cada proceso (no incluye procesos
+            sin firma ni SECOP I).
           </p>
 
           <div className="mt-9 w-full max-w-3xl text-left">

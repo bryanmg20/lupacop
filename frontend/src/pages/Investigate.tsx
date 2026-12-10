@@ -21,8 +21,9 @@ import { SourcesView } from '../components/investigate/SourcesView'
 import { TechDetails } from '../components/investigate/TechDetails'
 import { useAsk } from '../hooks/useAsk'
 import { EXAMPLES } from '../lib/content'
+import { buildExportAttribution } from '../lib/export'
 import { relativeTime } from '../lib/format'
-import { investigateHref, withViewTransition } from '../lib/routes'
+import { buildShareUrl, investigateHref, withViewTransition } from '../lib/routes'
 import type { AskResponse } from '../lib/types'
 
 type EvidenceTab = 'chart' | 'table' | 'sources'
@@ -159,7 +160,7 @@ export default function Investigate() {
 
   const copyShareLink = async () => {
     if (!question) return
-    const url = `${window.location.origin}${investigateHref(question)}`
+    const url = buildShareUrl(window.location.origin, question)
     try {
       await navigator.clipboard.writeText(url)
       setCopiedLink(true)
@@ -168,6 +169,8 @@ export default function Investigate() {
       /* ignore */
     }
   }
+
+  const attribution = buildExportAttribution()
 
   const exportPdf = () => {
     if (state.phase !== 'success') return
@@ -210,7 +213,9 @@ export default function Investigate() {
           </div>
 
           <div className="hidden border-b border-line pb-3 print:block">
-            <p className="eyebrow">LupaCop · Consulta sobre contratación pública (SECOP II)</p>
+            <p className="eyebrow">
+              LupaCop · Reporte sobre contratos electrónicos firmados ({attribution.sourceLine})
+            </p>
           </div>
 
           {state.phase === 'idle' && (
@@ -289,7 +294,11 @@ export default function Investigate() {
               </header>
 
               {/* Grounded Markdown answer */}
-              <AnswerCard answer={state.response.answer} queryId={state.response.metadata.query_id} />
+              <AnswerCard
+                answer={state.response.answer}
+                queryId={state.response.metadata.query_id}
+                shareUrl={buildShareUrl(window.location.origin, state.question)}
+              />
 
               {/* Chart / Table / SECOP II Sources */}
               <EvidenceSection
@@ -299,6 +308,11 @@ export default function Investigate() {
               />
 
               <TechDetails response={state.response} />
+
+              <footer className="hidden border-t border-line pt-3 text-xs text-subtle print:block">
+                <p className="font-medium text-muted">{attribution.sourceLine}</p>
+                <p className="mt-0.5">{attribution.disclaimerLine}</p>
+              </footer>
             </div>
           )}
         </div>

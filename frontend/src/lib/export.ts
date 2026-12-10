@@ -1,6 +1,28 @@
 import { columnLabel, formatCell, formatCOP, formatBytes, formatMs, inferColumnKind } from './format'
 import type { AskResponse, TableRow } from './types'
 
+export const EXPORT_SOURCE_ATTRIBUTION = 'Fuente: SECOP II — Colombia Compra Eficiente'
+export const EXPORT_NEUTRAL_DISCLAIMER = 'Datos públicos oficiales; no constituye acusación ni juicio de valor.'
+
+export function formatExportDate(date: Date = new Date()): string {
+  return new Intl.DateTimeFormat('es-CO', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    timeZone: 'America/Bogota',
+  }).format(date)
+}
+
+export function buildExportAttribution(date: Date = new Date()): {
+  sourceLine: string
+  disclaimerLine: string
+} {
+  return {
+    sourceLine: `${EXPORT_SOURCE_ATTRIBUTION} · Fecha: ${formatExportDate(date)}`,
+    disclaimerLine: EXPORT_NEUTRAL_DISCLAIMER,
+  }
+}
+
 function csvEscape(value: unknown): string {
   if (value === null || value === undefined) return ''
   const s = typeof value === 'object' ? JSON.stringify(value) : String(value)
@@ -46,7 +68,7 @@ const ROUTE_LABEL: Record<string, string> = {
 }
 
 /** Full "expediente" as a portable Markdown dossier. */
-export function responseToMarkdown(res: AskResponse, url?: string): string {
+export function responseToMarkdown(res: AskResponse, url?: string, date: Date = new Date()): string {
   const lines: string[] = []
   lines.push(`# Consulta LupaCop`, '')
   lines.push(`> **Pregunta:** ${res.question}`, '')
@@ -85,6 +107,7 @@ export function responseToMarkdown(res: AskResponse, url?: string): string {
   for (const sql of m.sql_queries) {
     lines.push('', '```sql', sql.trim(), '```')
   }
-  lines.push('', `---`, `Generado con LupaCop · datos abiertos SECOP II (Colombia Compra Eficiente).`)
+  const attribution = buildExportAttribution(date)
+  lines.push('', `---`, attribution.sourceLine, attribution.disclaimerLine)
   return lines.join('\n')
 }
