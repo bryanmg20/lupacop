@@ -10,16 +10,21 @@ from fastapi.middleware.cors import CORSMiddleware
 from api.cache import CacheEpochResolver, ResponseCache, build_cache_key, build_response_cache
 from api.config import Settings
 from api.rate_limit import DailyQuotaDecision, DailyQuotaManager, RateLimiter, build_daily_quota_manager
-from api.schemas import AskRequest, AskResponse, HealthResponse
+from api.schemas import AskRequest, AskResponse, FeedbackRequest, FeedbackResponse, HealthResponse
 from api.telemetry import (
+    BigQueryFeedbackSink,
     BigQueryQueryLogSink,
+    FeedbackEvent,
+    FeedbackSink,
     QueryLogEvent,
     QueryLogSink,
     TelemetryStatus,
+    build_feedback_sink,
     build_query_log_sink,
     generate_query_id,
     hash_visitor_id,
     record_event_safely,
+    record_feedback_safely,
     utc_now_iso,
 )
 from src.bq_client import get_bq_client
@@ -52,11 +57,18 @@ def create_app(
     epoch_resolver: CacheEpochResolver | None = None,
     daily_quota: DailyQuotaManager | None = None,
     query_log_sink: QueryLogSink | None = None,
+    feedback_sink: FeedbackSink | None = None,
+    feedback_rate_limiter: RateLimiter | None = None,
 ) -> FastAPI:
     """Create and configure the LupaCop FastAPI application."""
     resolved_settings = settings or Settings.from_env()
     resolved_limiter = rate_limiter or RateLimiter(
         max_requests=resolved_settings.rate_limit_requests,
+        window_seconds=resolved_settings.rate_limit_window_seconds,
+        trusted_proxy_hops=resolved_settings.trusted_proxy_hops,
+    )
+    resolved_feedback_limiter = feedback_rate_limiter or RateLimiter(
+        max_requests=resolved_settings.feedback_rate_limit_requests,
         window_seconds=resolved_settings.rate_limit_window_seconds,
         trusted_proxy_hops=resolved_settings.trusted_proxy_hops,
     )
@@ -66,6 +78,11 @@ def create_app(
         query_log_sink
         if query_log_sink is not None
         else build_query_log_sink(resolved_settings, bq_client=getattr(router, "bq_client", None))
+    )
+    resolved_feedback_sink = (
+        feedback_sink
+        if feedback_sink is not None
+        else build_feedback_sink(resolved_settings, bq_client=getattr(router, "bq_client", None))
     )
     resolved_epoch_resolver = epoch_resolver or CacheEpochResolver(
         bq_client=getattr(router, "bq_client", None),
@@ -104,6 +121,8 @@ def create_app(
                     resolved_epoch_resolver.set_bq_client(bq_client)
                 if query_log_sink is None and isinstance(resolved_log_sink, BigQueryQueryLogSink):
                     resolved_log_sink.set_bq_client(bq_client)
+                if feedback_sink is None and isinstance(resolved_feedback_sink, BigQueryFeedbackSink):
+                    resolved_feedback_sink.set_bq_client(bq_client)
                 application.state.router = HybridQueryRouter(
                     genai_client=genai_client,
                     bq_client=bq_client,
@@ -130,6 +149,8 @@ def create_app(
     application.state.epoch_resolver = resolved_epoch_resolver
     application.state.daily_quota = resolved_daily_quota
     application.state.query_log_sink = resolved_log_sink
+    application.state.feedback_sink = resolved_feedback_sink
+    application.state.feedback_rate_limiter = resolved_feedback_limiter
 
     application.add_middleware(
         CORSMiddleware,
@@ -369,6 +390,41 @@ def create_app(
         )
 
         return fresh_response
+
+    @application.post(
+        "/feedback",
+        response_model=FeedbackResponse,
+        status_code=status.HTTP_201_CREATED,
+        tags=["Feedback"],
+    )
+    async def submit_feedback(
+        payload: FeedbackRequest,
+        request: Request,
+        background_tasks: BackgroundTasks,
+    ) -> FeedbackResponse:
+        active_limiter: RateLimiter = getattr(request.app.state, "feedback_rate_limiter", resolved_feedback_limiter)
+        active_limiter.check(request)
+
+        feedback_id = generate_query_id()
+        visitor_id_hash = hash_visitor_id(
+            request.headers.get("x-visitor-id"),
+            salt=resolved_settings.telemetry_visitor_salt,
+        )
+        active_sink: FeedbackSink | None = getattr(request.app.state, "feedback_sink", None)
+        event = FeedbackEvent(
+            feedback_id=feedback_id,
+            query_id=payload.query_id,
+            visitor_id_hash=visitor_id_hash,
+            vote=payload.vote,
+            comment=payload.comment,
+            created_at=utc_now_iso(),
+        )
+        background_tasks.add_task(record_feedback_safely, active_sink, event)
+        return FeedbackResponse(
+            feedback_id=feedback_id,
+            query_id=payload.query_id,
+            vote=payload.vote,
+        )
 
     return application
 

@@ -289,7 +289,7 @@ export default function Investigate() {
               </header>
 
               {/* Grounded Markdown answer */}
-              <AnswerCard answer={state.response.answer} />
+              <AnswerCard answer={state.response.answer} queryId={state.response.metadata.query_id} />
 
               {/* Chart / Table / SECOP II Sources */}
               <EvidenceSection

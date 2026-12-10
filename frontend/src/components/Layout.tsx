@@ -1,8 +1,9 @@
-import { History } from 'lucide-react'
+import { History, MessageSquare } from 'lucide-react'
 import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useSearchParams } from 'react-router'
 import { Wordmark } from './Brand'
 import { Drawer } from './Drawer'
+import { FeedbackDrawer } from './FeedbackDrawer'
 import { HealthBadge } from './HealthBadge'
 import { HistoryList } from './History'
 import { ThemeToggle } from './ThemeToggle'
@@ -15,6 +16,7 @@ const navClass = ({ isActive }: { isActive: boolean }) =>
 
 export function Layout() {
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [feedbackOpen, setFeedbackOpen] = useState(false)
   const history = useHistory()
   const [params] = useSearchParams()
   const location = useLocation()
@@ -91,9 +93,21 @@ export function Layout() {
             sitio oficial del Estado colombiano. Las consultas se registran de forma anónima para mejorar LupaCop (sin
             datos personales ni IPs).
           </p>
-          <p className="shrink-0">Proyecto independiente · código abierto</p>
+          <div className="flex shrink-0 flex-wrap items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setFeedbackOpen(true)}
+              className="inline-flex items-center gap-1.5 font-medium text-muted underline decoration-line-strong underline-offset-4 transition-colors hover:text-accent"
+            >
+              <MessageSquare className="size-3.5" aria-hidden="true" />
+              Enviar comentarios
+            </button>
+            <p className="shrink-0">Proyecto independiente · código abierto</p>
+          </div>
         </div>
       </footer>
+
+      <FeedbackDrawer open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
 
       <Drawer
         open={historyOpen}

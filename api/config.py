@@ -58,7 +58,9 @@ class Settings:
     telemetry_backend: str = "noop"
     telemetry_bq_dataset: str = "raw"
     telemetry_bq_table: str = "query_logs"
+    telemetry_feedback_table: str = "query_feedback"
     telemetry_visitor_salt: str = ""
+    feedback_rate_limit_requests: int = 20
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -92,5 +94,7 @@ class Settings:
             telemetry_backend=telemetry_backend,
             telemetry_bq_dataset=_clean_env("TELEMETRY_BQ_DATASET", "raw"),
             telemetry_bq_table=_clean_env("TELEMETRY_BQ_TABLE", "query_logs"),
+            telemetry_feedback_table=_clean_env("TELEMETRY_FEEDBACK_TABLE", "query_feedback"),
             telemetry_visitor_salt=_clean_env("TELEMETRY_VISITOR_SALT", ""),
+            feedback_rate_limit_requests=int(_clean_env("FEEDBACK_RATE_LIMIT_REQUESTS", "20")),
         )

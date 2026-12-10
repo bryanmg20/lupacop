@@ -235,3 +235,47 @@ export function validateQuestion(q: string): string | null {
   if (len > QUESTION_MAX) return `Máximo ${QUESTION_MAX} caracteres (${len}).`
   return null
 }
+
+export const FEEDBACK_COMMENT_MAX = 500
+const FEEDBACK_TIMEOUT_MS = 10_000
+
+export type FeedbackVote = 'up' | 'down' | 'general'
+
+export interface FeedbackPayload {
+  query_id?: string | null
+  vote: FeedbackVote
+  comment?: string
+}
+
+export interface FeedbackResponse {
+  status: 'recorded'
+  feedback_id: string
+  query_id?: string | null
+  vote: FeedbackVote
+}
+
+export function sendFeedback(payload: FeedbackPayload): Promise<FeedbackResponse> {
+  const trimmedComment = payload.comment?.trim()
+  const body: { query_id?: string; vote: FeedbackVote; comment?: string } = {
+    vote: payload.vote,
+  }
+  if (payload.query_id) {
+    body.query_id = payload.query_id
+  }
+  if (trimmedComment) {
+    body.comment = trimmedComment
+  }
+
+  return request<FeedbackResponse>(
+    '/feedback',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Visitor-Id': getVisitorId(),
+      },
+      body: JSON.stringify(body),
+    },
+    FEEDBACK_TIMEOUT_MS,
+  )
+}
