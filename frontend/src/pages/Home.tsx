@@ -49,15 +49,16 @@ export function Home() {
         />
 
         <div className="relative mx-auto flex max-w-4xl flex-col items-center px-5 pt-14 pb-14 text-center sm:pt-20 sm:pb-16">
-          <p className="text-sm font-medium text-muted">SECOP II · Contratación pública de Colombia</p>
+          <p className="text-sm font-medium text-muted">SECOP II · Contratación electrónica de Colombia</p>
 
           <h1 className="mt-4 max-w-3xl text-[2.6rem] leading-[1.05] font-medium text-ink sm:text-6xl">
             Consulta en LupaCop
           </h1>
 
           <p className="mt-4 max-w-xl text-base leading-relaxed text-ink-2 sm:text-lg">
-            Explora <span className="num font-medium text-ink">{formatInt(contractsCount)}</span> contratos firmados en{' '}
-            <strong className="font-medium text-ink">SECOP II</strong> con cifras, gráficos y enlaces oficiales.
+            Explora <span className="num font-medium text-ink">{formatInt(contractsCount)}</span> contratos
+            electrónicos firmados en <strong className="font-medium text-ink">SECOP II</strong> con cifras, gráficos y
+            enlaces oficiales.
           </p>
 
           <div className="mt-9 w-full max-w-3xl text-left">
