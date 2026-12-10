@@ -19,19 +19,80 @@ export type ApiErrorKind =
   | 'network'
   | 'timeout'
 
+export type RateLimitScope = 'burst' | 'daily_ip' | 'daily_global' | 'daily_bytes'
+
+const RATE_LIMIT_SCOPES: ReadonlySet<RateLimitScope> = new Set([
+  'burst',
+  'daily_ip',
+  'daily_global',
+  'daily_bytes',
+])
+
+function parseOptionalNumber(raw: string | null): number | undefined {
+  if (raw === null || raw.trim() === '') return undefined
+  const parsed = Number(raw)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
 export class ApiError extends Error {
   readonly kind: ApiErrorKind
   readonly status?: number
   readonly retryAfter?: number
+  readonly rateLimitScope?: RateLimitScope
+  readonly rateLimitRemaining?: number
+  readonly rateLimitReset?: number
   readonly detail?: string
 
-  constructor(kind: ApiErrorKind, message: string, opts: { status?: number; retryAfter?: number; detail?: string } = {}) {
+  constructor(
+    kind: ApiErrorKind,
+    message: string,
+    opts: {
+      status?: number
+      retryAfter?: number
+      rateLimitScope?: RateLimitScope
+      rateLimitRemaining?: number
+      rateLimitReset?: number
+      detail?: string
+    } = {},
+  ) {
     super(message)
     this.name = 'ApiError'
     this.kind = kind
     this.status = opts.status
     this.retryAfter = opts.retryAfter
+    this.rateLimitScope = opts.rateLimitScope
+    this.rateLimitRemaining = opts.rateLimitRemaining
+    this.rateLimitReset = opts.rateLimitReset
     this.detail = opts.detail
+  }
+}
+
+export function describeRateLimitError(
+  error: ApiError,
+  countdown: number,
+): { title: string; body: string; showCountdown: boolean } {
+  const scope = error.rateLimitScope ?? 'burst'
+  if (scope === 'daily_ip') {
+    return {
+      title: 'Alcanzaste tu límite diario',
+      body: 'Llegaste al límite diario de consultas nuevas desde tu conexión. Las preguntas ya guardadas en caché siguen disponibles; tu cupo se renueva mañana (00:00 hora Colombia).',
+      showCountdown: false,
+    }
+  }
+  if (scope === 'daily_global' || scope === 'daily_bytes') {
+    return {
+      title: 'Se agotaron los cupos gratuitos de hoy',
+      body: 'Se agotaron los cupos gratuitos de hoy, vuelve mañana (00:00 hora Colombia). Las preguntas frecuentes ya guardadas en caché siguen disponibles.',
+      showCountdown: false,
+    }
+  }
+  return {
+    title: 'Vas muy rápido',
+    body:
+      countdown > 0
+        ? `Alcanzaste el límite temporal de consultas por minuto. Podrás reintentar en ${countdown} s.`
+        : 'Ya puedes volver a ejecutar tu consulta.',
+    showCountdown: true,
   }
 }
 
@@ -57,9 +118,34 @@ async function toApiError(res: Response): Promise<ApiError> {
     case 422:
       return new ApiError('validation', 'La pregunta no es válida.', { status: 422, detail })
     case 429: {
-      const header = Number(res.headers.get('Retry-After'))
-      const retryAfter = Number.isFinite(header) && header > 0 ? header : 30
-      return new ApiError('rate_limit', 'Demasiadas consultas seguidas.', { status: 429, retryAfter, detail })
+      const rawScope = res.headers?.get('X-RateLimit-Scope')?.trim()
+      const rateLimitScope: RateLimitScope =
+        rawScope && RATE_LIMIT_SCOPES.has(rawScope as RateLimitScope)
+          ? (rawScope as RateLimitScope)
+          : 'burst'
+      const retryHeader = parseOptionalNumber(res.headers?.get('Retry-After') ?? null)
+      const retryAfter =
+        retryHeader !== undefined && retryHeader > 0
+          ? retryHeader
+          : rateLimitScope === 'burst'
+            ? 30
+            : undefined
+      const rateLimitRemaining = parseOptionalNumber(res.headers?.get('X-RateLimit-Remaining') ?? null)
+      const rateLimitReset = parseOptionalNumber(res.headers?.get('X-RateLimit-Reset') ?? null)
+      const message =
+        rateLimitScope === 'daily_ip'
+          ? 'Alcanzaste tu límite diario de consultas.'
+          : rateLimitScope === 'daily_global' || rateLimitScope === 'daily_bytes'
+            ? 'Se agotaron los cupos gratuitos de hoy, vuelve mañana.'
+            : 'Demasiadas consultas seguidas.'
+      return new ApiError('rate_limit', message, {
+        status: 429,
+        retryAfter,
+        rateLimitScope,
+        rateLimitRemaining,
+        rateLimitReset,
+        detail,
+      })
     }
     case 503:
       return new ApiError('unavailable', 'El motor de consultas no está listo.', { status: 503, detail })

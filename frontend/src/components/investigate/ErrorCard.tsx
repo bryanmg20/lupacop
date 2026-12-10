@@ -1,28 +1,29 @@
 import { AlertTriangle, Check, Clock, Copy, RefreshCw, Terminal, WifiOff } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useHealth } from '../../hooks/useHealth'
-import { API_DISPLAY, type ApiError } from '../../lib/api'
+import { API_DISPLAY, describeRateLimitError, type ApiError } from '../../lib/api'
 
 const DOCKER_CMD = `docker compose up -d`
 
 export function ErrorCard({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
   const { health, refresh } = useHealth()
-  const [countdown, setCountdown] = useState(() => (error.kind === 'rate_limit' ? (error.retryAfter ?? 30) : 0))
+  const isBurstLimit = error.kind === 'rate_limit' && (error.rateLimitScope ?? 'burst') === 'burst'
+  const [countdown, setCountdown] = useState(() => (isBurstLimit ? (error.retryAfter ?? 30) : 0))
   const [prevError, setPrevError] = useState(error)
   if (prevError !== error) {
     setPrevError(error)
-    setCountdown(error.kind === 'rate_limit' ? (error.retryAfter ?? 30) : 0)
+    setCountdown(isBurstLimit ? (error.retryAfter ?? 30) : 0)
   }
   const [copiedCmd, setCopiedCmd] = useState(false)
 
-  // Countdown for 429 rate limit
+  // Countdown for temporary burst 429 rate limit
   useEffect(() => {
-    if (error.kind !== 'rate_limit') return
+    if (!isBurstLimit) return
     const id = window.setInterval(() => {
       setCountdown((c) => (c > 0 ? c - 1 : 0))
     }, 1000)
     return () => window.clearInterval(id)
-  }, [error])
+  }, [isBurstLimit, error])
 
   // On 503, refresh /health and auto-retry once the router comes back online.
   useEffect(() => {
@@ -46,6 +47,8 @@ export function ErrorCard({ error, onRetry }: { error: ApiError; onRetry: () => 
     }
   }
 
+  const rateLimitCopy = describeRateLimitError(error, countdown)
+
   const meta = {
     validation: {
       icon: AlertTriangle,
@@ -56,11 +59,8 @@ export function ErrorCard({ error, onRetry }: { error: ApiError; onRetry: () => 
     rate_limit: {
       icon: Clock,
       tone: 'text-warn border-warn/30 bg-warn-soft',
-      title: 'Vas muy rápido',
-      body:
-        countdown > 0
-          ? `Alcanzaste el límite temporal de consultas por minuto. Podrás reintentar en ${countdown} s.`
-          : 'Ya puedes volver a ejecutar tu consulta.',
+      title: rateLimitCopy.title,
+      body: rateLimitCopy.body,
     },
     unavailable: {
       icon: RefreshCw,
@@ -147,11 +147,13 @@ export function ErrorCard({ error, onRetry }: { error: ApiError; onRetry: () => 
               <button
                 type="button"
                 onClick={onRetry}
-                disabled={error.kind === 'rate_limit' && countdown > 0}
+                disabled={error.kind === 'rate_limit' && rateLimitCopy.showCountdown && countdown > 0}
                 className="inline-flex items-center gap-2 rounded-md bg-ink px-4 py-2 text-xs font-medium text-canvas transition-colors hover:bg-accent hover:text-accent-ink disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <RefreshCw className="size-3.5" aria-hidden="true" />
-                {error.kind === 'rate_limit' && countdown > 0 ? `Reintentar en ${countdown} s` : 'Reintentar'}
+                {error.kind === 'rate_limit' && rateLimitCopy.showCountdown && countdown > 0
+                  ? `Reintentar en ${countdown} s`
+                  : 'Reintentar'}
               </button>
             )}
             {error.kind === 'network' && (
