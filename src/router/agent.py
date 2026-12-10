@@ -6,6 +6,7 @@ from typing import Any
 from google import genai
 from google.api_core.exceptions import GoogleAPICallError
 from google.cloud import bigquery
+from google.genai import errors as genai_errors
 from google.genai import types
 
 from src.logger import get_logger
@@ -20,6 +21,11 @@ logger = get_logger(__name__)
 
 DEFAULT_GEMINI_MODEL = "gemini-flash-lite-latest"
 DEFAULT_THINKING_LEVEL = "MINIMAL"
+_TRANSIENT_GEMINI_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+
+
+class GeminiUnavailableError(RuntimeError):
+    """Raised when Gemini remains unavailable after transient retries."""
 
 
 def get_genai_client() -> genai.Client:
@@ -193,6 +199,9 @@ class HybridQueryRouter:
         analytics_sql_fn: Callable[..., dict[str, Any]] = run_analytics_sql,
         max_turns: int = 4,
         max_sql_retries: int = 2,
+        max_llm_retries: int = 2,
+        llm_retry_base_delay: float = 1.0,
+        sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
         self._genai_client = genai_client
         self._bq_client = bq_client
@@ -214,6 +223,9 @@ class HybridQueryRouter:
         self._analytics_sql_fn = analytics_sql_fn
         self.max_turns = max_turns
         self.max_sql_retries = max_sql_retries
+        self.max_llm_retries = max(0, max_llm_retries)
+        self.llm_retry_base_delay = max(0.0, llm_retry_base_delay)
+        self._sleep_fn = sleep_fn
         self._tools = _build_tool_declarations()
         self._system_prompt = _build_system_prompt(project_id=self.project_id, dataset_id=self.dataset_id)
 
@@ -221,6 +233,40 @@ class HybridQueryRouter:
         if self._genai_client is None:
             self._genai_client = get_genai_client()
         return self._genai_client
+
+    def _generate_content_with_retry(
+        self,
+        client: Any,
+        contents: list[Any],
+        config: types.GenerateContentConfig,
+    ) -> Any:
+        for attempt in range(self.max_llm_retries + 1):
+            try:
+                return client.models.generate_content(
+                    model=self.model_name,
+                    contents=contents,
+                    config=config,
+                )
+            except genai_errors.APIError as exc:
+                code = getattr(exc, "code", None)
+                is_transient = isinstance(exc, genai_errors.ServerError) or code in _TRANSIENT_GEMINI_STATUS_CODES
+                if not is_transient:
+                    raise
+                if attempt < self.max_llm_retries:
+                    delay = self.llm_retry_base_delay * (2**attempt)
+                    logger.warning(
+                        "Transient Gemini error (code=%s, attempt=%d/%d); retrying in %.1fs.",
+                        code,
+                        attempt + 1,
+                        self.max_llm_retries + 1,
+                        delay,
+                    )
+                    self._sleep_fn(delay)
+                    continue
+                logger.warning("Gemini unavailable after %d attempts (code=%s): %s", attempt + 1, code, exc)
+                raise GeminiUnavailableError(
+                    "El modelo de IA está con alta demanda temporal. Intenta de nuevo en unos segundos."
+                ) from exc
 
     def _execute_tool(
         self,
@@ -334,11 +380,7 @@ class HybridQueryRouter:
         answer_text = ""
 
         for _ in range(self.max_turns):
-            response = client.models.generate_content(
-                model=self.model_name,
-                contents=contents,
-                config=config,
-            )
+            response = self._generate_content_with_retry(client, contents, config)
 
             candidates = getattr(response, "candidates", None) or []
             if candidates and getattr(candidates[0], "content", None) is not None:
@@ -379,11 +421,7 @@ class HybridQueryRouter:
                 temperature=0.1,
                 thinking_config=thinking_cfg,
             )
-            final_response = client.models.generate_content(
-                model=self.model_name,
-                contents=contents,
-                config=summary_config,
-            )
+            final_response = self._generate_content_with_retry(client, contents, summary_config)
             answer_text = _extract_response_text(final_response) or (
                 "No fue posible generar una respuesta completa en el límite de iteraciones."
             )

@@ -2,8 +2,9 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from google.genai import errors as genai_errors
 
-from src.router.agent import HybridQueryRouter
+from src.router.agent import GeminiUnavailableError, HybridQueryRouter
 from src.router.charts import infer_chart_spec
 from src.search.sql_guard import SQLValidationError
 
@@ -294,3 +295,41 @@ def test_router_defaults_to_minimal_thinking_level():
     cfg = mock_genai.models.generate_content.call_args.kwargs["config"]
     assert cfg.thinking_config is not None
     assert str(cfg.thinking_config.thinking_level).endswith("MINIMAL")
+
+
+def test_router_retries_transient_gemini_503_with_backoff():
+    sleeps: list[float] = []
+    mock_genai = MagicMock()
+    mock_genai.models.generate_content.side_effect = [
+        genai_errors.ServerError(503, {"error": {"message": "high demand"}}),
+        genai_errors.ServerError(503, {"error": {"message": "high demand"}}),
+        _make_gemini_response(text="Recuperado tras pico de demanda."),
+    ]
+    router = HybridQueryRouter(
+        genai_client=mock_genai,
+        max_llm_retries=2,
+        llm_retry_base_delay=1.0,
+        sleep_fn=sleeps.append,
+    )
+    res = router.ask("¿Qué es SECOP II?")
+    assert res.answer == "Recuperado tras pico de demanda."
+    assert mock_genai.models.generate_content.call_count == 3
+    assert sleeps == [1.0, 2.0]
+
+
+def test_router_raises_gemini_unavailable_after_exhausting_retries():
+    sleeps: list[float] = []
+    mock_genai = MagicMock()
+    mock_genai.models.generate_content.side_effect = genai_errors.ServerError(
+        503, {"error": {"message": "still overloaded"}}
+    )
+    router = HybridQueryRouter(
+        genai_client=mock_genai,
+        max_llm_retries=2,
+        llm_retry_base_delay=1.0,
+        sleep_fn=sleeps.append,
+    )
+    with pytest.raises(GeminiUnavailableError, match="alta demanda temporal"):
+        router.ask("¿Qué es SECOP II?")
+    assert mock_genai.models.generate_content.call_count == 3
+    assert sleeps == [1.0, 2.0]
