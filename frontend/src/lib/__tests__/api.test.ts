@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { QUESTION_MAX, ask, normalizeQuestion, validateQuestion } from '../api'
+import {
+  ApiError,
+  QUESTION_MAX,
+  ask,
+  describeRateLimitError,
+  normalizeQuestion,
+  validateQuestion,
+} from '../api'
 
 describe('api validation helpers', () => {
   afterEach(() => {
@@ -50,5 +57,51 @@ describe('api validation helpers', () => {
       question: 'contratos PAE',
       bypass_cache: true,
     })
+  })
+
+  it('parses 429 quota headers and selects Spanish copy per limit scope', async () => {
+    const scopes = ['burst', 'daily_ip', 'daily_global', 'daily_bytes'] as const
+    for (const scope of scopes) {
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ detail: `Blocked by ${scope}` }), {
+          status: 429,
+          headers: {
+            'Content-Type': 'application/json',
+            'Retry-After': '42',
+            'X-RateLimit-Scope': scope,
+            'X-RateLimit-Remaining': '0',
+            'X-RateLimit-Reset': '1765429200',
+          },
+        }),
+      )
+      vi.stubGlobal('fetch', fetchMock)
+
+      let caught: unknown
+      try {
+        await ask(`pregunta ${scope}`)
+      } catch (err) {
+        caught = err
+      }
+
+      expect(caught).toBeInstanceOf(ApiError)
+      const apiErr = caught as ApiError
+      expect(apiErr.kind).toBe('rate_limit')
+      expect(apiErr.rateLimitScope).toBe(scope)
+      expect(apiErr.retryAfter).toBe(42)
+      expect(apiErr.rateLimitRemaining).toBe(0)
+      expect(apiErr.rateLimitReset).toBe(1765429200)
+
+      const copy = describeRateLimitError(apiErr, 42)
+      if (scope === 'burst') {
+        expect(copy.showCountdown).toBe(true)
+        expect(copy.title).toBe('Vas muy rápido')
+      } else if (scope === 'daily_ip') {
+        expect(copy.showCountdown).toBe(false)
+        expect(copy.title).toBe('Alcanzaste tu límite diario')
+      } else {
+        expect(copy.showCountdown).toBe(false)
+        expect(copy.body).toContain('Se agotaron los cupos gratuitos de hoy, vuelve mañana')
+      }
+    }
   })
 })

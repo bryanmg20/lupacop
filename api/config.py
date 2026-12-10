@@ -47,10 +47,18 @@ class Settings:
     cache_epoch: str | None = None
     cache_epoch_refresh_seconds: int = 60
     firestore_cache_collection: str = "query_cache"
+    daily_limit_per_ip: int = 20
+    daily_global_limit: int = 300
+    daily_global_bytes_limit: int = 26_843_545_600
+    quota_timezone: str = "America/Bogota"
+    quota_backend: str = "memory"
+    firestore_quota_collection: str = "daily_quotas"
+    trusted_proxy_hops: int = 1
 
     @classmethod
     def from_env(cls) -> "Settings":
         cache_backend = _clean_env("CACHE_BACKEND", "memory").lower() or "memory"
+        quota_backend = _clean_env("QUOTA_BACKEND", "memory").lower() or "memory"
         return cls(
             gcp_project_id=_clean_env("GCP_PROJECT_ID", "lupacop-data"),
             gcp_region=_clean_env("GCP_REGION", "us-central1"),
@@ -67,4 +75,11 @@ class Settings:
             cache_epoch=_clean_env("CACHE_EPOCH") or None,
             cache_epoch_refresh_seconds=int(_clean_env("CACHE_EPOCH_REFRESH_SECONDS", "60")),
             firestore_cache_collection=_clean_env("FIRESTORE_CACHE_COLLECTION", "query_cache"),
+            daily_limit_per_ip=int(_clean_env("DAILY_LIMIT_PER_IP", "20")),
+            daily_global_limit=int(_clean_env("DAILY_GLOBAL_LIMIT", "300")),
+            daily_global_bytes_limit=int(_clean_env("DAILY_GLOBAL_BYTES_LIMIT", "26843545600")),
+            quota_timezone=_clean_env("QUOTA_TIMEZONE", "America/Bogota"),
+            quota_backend=quota_backend,
+            firestore_quota_collection=_clean_env("FIRESTORE_QUOTA_COLLECTION", "daily_quotas"),
+            trusted_proxy_hops=int(_clean_env("TRUSTED_PROXY_HOPS", "1")),
         )

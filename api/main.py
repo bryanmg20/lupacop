@@ -4,12 +4,12 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 
 from api.cache import CacheEpochResolver, ResponseCache, build_cache_key, build_response_cache
 from api.config import Settings
-from api.rate_limit import RateLimiter
+from api.rate_limit import DailyQuotaDecision, DailyQuotaManager, RateLimiter, build_daily_quota_manager
 from api.schemas import AskRequest, AskResponse, HealthResponse
 from src.bq_client import get_bq_client
 from src.embeddings.model import DEFAULT_EMBEDDING_MODEL, get_embedding_model
@@ -39,14 +39,17 @@ def create_app(
     rate_limiter: RateLimiter | None = None,
     response_cache: ResponseCache | None = None,
     epoch_resolver: CacheEpochResolver | None = None,
+    daily_quota: DailyQuotaManager | None = None,
 ) -> FastAPI:
     """Create and configure the LupaCop FastAPI application."""
     resolved_settings = settings or Settings.from_env()
     resolved_limiter = rate_limiter or RateLimiter(
         max_requests=resolved_settings.rate_limit_requests,
         window_seconds=resolved_settings.rate_limit_window_seconds,
+        trusted_proxy_hops=resolved_settings.trusted_proxy_hops,
     )
     resolved_cache = response_cache if response_cache is not None else build_response_cache(resolved_settings)
+    resolved_daily_quota = daily_quota if daily_quota is not None else build_daily_quota_manager(resolved_settings)
     resolved_epoch_resolver = epoch_resolver or CacheEpochResolver(
         bq_client=getattr(router, "bq_client", None),
         project_id=resolved_settings.gcp_project_id,
@@ -106,6 +109,7 @@ def create_app(
     application.state.rate_limiter = resolved_limiter
     application.state.response_cache = resolved_cache
     application.state.epoch_resolver = resolved_epoch_resolver
+    application.state.daily_quota = resolved_daily_quota
 
     application.add_middleware(
         CORSMiddleware,
@@ -113,6 +117,13 @@ def create_app(
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["*"],
+        expose_headers=[
+            "Retry-After",
+            "X-RateLimit-Scope",
+            "X-RateLimit-Limit",
+            "X-RateLimit-Remaining",
+            "X-RateLimit-Reset",
+        ],
     )
 
     def _enforce_rate_limit(request: Request) -> None:
@@ -155,7 +166,7 @@ def create_app(
         tags=["Query"],
         dependencies=[Depends(_enforce_rate_limit)],
     )
-    async def ask(payload: AskRequest, request: Request) -> AskResponse:
+    async def ask(payload: AskRequest, request: Request, http_response: Response) -> AskResponse:
         active_router: HybridQueryRouter | None = getattr(request.app.state, "router", None)
         if active_router is None:
             detail = getattr(request.app.state, "startup_error", None) or "Query router is not configured."
@@ -190,16 +201,51 @@ def create_app(
                 )
                 return hit.response.model_copy(update={"metadata": cached_metadata})
 
+        active_daily_quota: DailyQuotaManager | None = getattr(request.app.state, "daily_quota", None)
+        quota_decision: DailyQuotaDecision | None = None
+        if active_daily_quota is not None:
+            try:
+                quota_decision = await asyncio.to_thread(active_daily_quota.consume_or_raise, request)
+            except HTTPException:
+                raise
+            except Exception as exc:
+                logger.warning("Daily quota check failed; proceeding fail-open: %s", exc)
+                quota_decision = None
+
+        async def _release_reserved_slot() -> None:
+            if active_daily_quota is not None and quota_decision is not None:
+                try:
+                    await asyncio.to_thread(
+                        active_daily_quota.release_query,
+                        request,
+                        day_key=quota_decision.day_key,
+                    )
+                except Exception as release_exc:
+                    logger.warning("Daily quota release failed: %s", release_exc)
+
         try:
             response = await asyncio.to_thread(active_router.ask, payload.question)
         except ValueError as exc:
+            await _release_reserved_slot()
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         except Exception as exc:
+            await _release_reserved_slot()
             logger.exception("Error processing /ask request.")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Failed to process procurement query.",
             ) from exc
+
+        if active_daily_quota is not None and quota_decision is not None:
+            try:
+                await asyncio.to_thread(
+                    active_daily_quota.record_bytes,
+                    day_key=quota_decision.day_key,
+                    bytes_billed=response.metadata.bytes_billed,
+                )
+            except Exception as exc:
+                logger.warning("Daily quota bytes accounting failed: %s", exc)
+            http_response.headers.update(active_daily_quota.build_response_headers(quota_decision))
 
         fresh_metadata = response.metadata.model_copy(update={"cached": False, "cached_at": None})
         fresh_response = response.model_copy(update={"metadata": fresh_metadata})

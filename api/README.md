@@ -32,6 +32,10 @@ docker run --rm -p 8080:8080 \
   -e CACHE_ENABLED=true \
   -e CACHE_BACKEND=memory \
   -e CACHE_TTL_SECONDS=86400 \
+  -e DAILY_LIMIT_PER_IP=20 \
+  -e DAILY_GLOBAL_LIMIT=300 \
+  -e DAILY_GLOBAL_BYTES_LIMIT=26843545600 \
+  -e QUOTA_BACKEND=memory \
   lupacop-api:local
 ```
 

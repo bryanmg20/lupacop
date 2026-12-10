@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from api.cache import CacheEpochResolver, ResponseCache
 from api.config import Settings
 from api.main import create_app
-from api.rate_limit import RateLimiter
+from api.rate_limit import DailyQuotaManager, DailyQuotaStore, InMemoryDailyQuotaStore, RateLimiter
 from src.router.schemas import AskResponse, ChartSeries, ChartSpec, ExecutionMetadata, SourceReference
 
 
@@ -246,4 +246,166 @@ def test_ask_fails_open_when_cache_raises():
         res = client.post("/ask", json={"question": "Contratos vigentes"})
         assert res.status_code == 200
         assert res.json()["metadata"]["cached"] is False
+        assert mock_router.ask.call_count == 1
+
+
+def test_ask_daily_per_ip_quota_and_headers():
+    mock_router = MagicMock()
+    mock_router.ask.side_effect = lambda q: _sample_ask_response(q)
+
+    quota = DailyQuotaManager(
+        store=InMemoryDailyQuotaStore(),
+        ip_limit=2,
+        global_limit=10,
+        bytes_limit=100_000_000,
+    )
+    app = create_app(settings=_test_settings(), router=mock_router, daily_quota=quota)
+    with TestClient(app) as client:
+        headers = {"X-Forwarded-For": "203.0.113.77"}
+        r1 = client.post("/ask", json={"question": "Pregunta diaria 1"}, headers=headers)
+        assert r1.status_code == 200
+        assert r1.headers["x-ratelimit-limit"] == "2"
+        assert r1.headers["x-ratelimit-remaining"] == "1"
+        assert int(r1.headers["x-ratelimit-reset"]) > 0
+
+        r2 = client.post("/ask", json={"question": "Pregunta diaria 2"}, headers=headers)
+        assert r2.status_code == 200
+        assert r2.headers["x-ratelimit-remaining"] == "0"
+
+        blocked = client.post("/ask", json={"question": "Pregunta diaria 3"}, headers=headers)
+        assert blocked.status_code == 429
+        assert blocked.headers["x-ratelimit-scope"] == "daily_ip"
+        assert blocked.headers["x-ratelimit-remaining"] == "0"
+        assert int(blocked.headers["retry-after"]) >= 1
+        assert int(blocked.headers["x-ratelimit-reset"]) > 0
+
+
+def test_ask_daily_global_limit_blocks_across_ips():
+    mock_router = MagicMock()
+    mock_router.ask.side_effect = lambda q: _sample_ask_response(q)
+
+    quota = DailyQuotaManager(
+        store=InMemoryDailyQuotaStore(),
+        ip_limit=5,
+        global_limit=2,
+        bytes_limit=100_000_000,
+    )
+    app = create_app(settings=_test_settings(), router=mock_router, daily_quota=quota)
+    with TestClient(app) as client:
+        assert (
+            client.post("/ask", json={"question": "Global 1"}, headers={"X-Forwarded-For": "203.0.113.1"}).status_code
+            == 200
+        )
+        assert (
+            client.post("/ask", json={"question": "Global 2"}, headers={"X-Forwarded-For": "203.0.113.2"}).status_code
+            == 200
+        )
+
+        blocked = client.post("/ask", json={"question": "Global 3"}, headers={"X-Forwarded-For": "203.0.113.3"})
+        assert blocked.status_code == 429
+        assert blocked.headers["x-ratelimit-scope"] == "daily_global"
+
+
+def test_ask_daily_bytes_budget_blocks_live_queries_but_serves_cache():
+    mock_router = MagicMock()
+    mock_router.ask.side_effect = lambda q: _sample_ask_response(q)  # bills 10_485_760 bytes
+
+    quota = DailyQuotaManager(
+        store=InMemoryDailyQuotaStore(),
+        ip_limit=10,
+        global_limit=100,
+        bytes_limit=10_000_000,  # 10 MB -> first live query (10.48 MB) exhausts budget
+    )
+    app = create_app(settings=_test_settings(), router=mock_router, daily_quota=quota)
+    with TestClient(app) as client:
+        first = client.post(
+            "/ask",
+            json={"question": "¿Top departamentos 2026?"},
+            headers={"X-Forwarded-For": "203.0.113.10"},
+        )
+        assert first.status_code == 200
+
+        # New uncached query from another IP is blocked by daily_bytes.
+        blocked = client.post(
+            "/ask",
+            json={"question": "Otra pregunta nueva"},
+            headers={"X-Forwarded-For": "203.0.113.11"},
+        )
+        assert blocked.status_code == 429
+        assert blocked.headers["x-ratelimit-scope"] == "daily_bytes"
+
+        # Cached query continues to work at 0 bytes even while byte budget is exhausted.
+        cached = client.post(
+            "/ask",
+            json={"question": "top departamentos 2026"},
+            headers={"X-Forwarded-For": "203.0.113.12"},
+        )
+        assert cached.status_code == 200
+        assert cached.json()["metadata"]["cached"] is True
+        assert cached.json()["metadata"]["bytes_billed"] == 0
+        assert mock_router.ask.call_count == 1
+
+
+def test_ask_failed_router_releases_daily_quota_slot():
+    mock_router = MagicMock()
+    mock_router.ask.side_effect = [RuntimeError("boom"), _sample_ask_response("Pregunta recuperada")]
+
+    quota = DailyQuotaManager(
+        store=InMemoryDailyQuotaStore(),
+        ip_limit=1,
+        global_limit=10,
+        bytes_limit=100_000_000,
+    )
+    app = create_app(settings=_test_settings(), router=mock_router, daily_quota=quota)
+    with TestClient(app) as client:
+        headers = {"X-Forwarded-For": "203.0.113.20"}
+        failed = client.post("/ask", json={"question": "Pregunta que falla"}, headers=headers)
+        assert failed.status_code == 500
+
+        recovered = client.post("/ask", json={"question": "Pregunta recuperada"}, headers=headers)
+        assert recovered.status_code == 200
+
+
+def test_cors_exposes_quota_headers():
+    mock_router = MagicMock()
+    mock_router.ask.return_value = _sample_ask_response("Consulta CORS")
+    app = create_app(settings=_test_settings(cors_origins=["https://lupacop.com"]), router=mock_router)
+    with TestClient(app) as client:
+        res = client.post(
+            "/ask",
+            json={"question": "Consulta CORS"},
+            headers={"Origin": "https://lupacop.com"},
+        )
+        assert res.status_code == 200
+        exposed = {
+            h.strip().lower() for h in res.headers.get("access-control-expose-headers", "").split(",") if h.strip()
+        }
+        assert {
+            "retry-after",
+            "x-ratelimit-scope",
+            "x-ratelimit-limit",
+            "x-ratelimit-remaining",
+            "x-ratelimit-reset",
+        } <= exposed
+
+
+def test_ask_fails_open_when_daily_quota_store_raises():
+    class _BrokenQuotaStore(DailyQuotaStore):
+        def try_consume_query(self, **kwargs):
+            raise RuntimeError("firestore down")
+
+        def record_bytes(self, **kwargs) -> int:
+            raise RuntimeError("firestore down")
+
+        def release_query(self, **kwargs) -> None:
+            raise RuntimeError("firestore down")
+
+    mock_router = MagicMock()
+    mock_router.ask.return_value = _sample_ask_response("Consulta protegida")
+
+    quota = DailyQuotaManager(store=_BrokenQuotaStore(), ip_limit=1, global_limit=1, bytes_limit=1)
+    app = create_app(settings=_test_settings(), router=mock_router, daily_quota=quota)
+    with TestClient(app) as client:
+        res = client.post("/ask", json={"question": "Consulta protegida"})
+        assert res.status_code == 200
         assert mock_router.ask.call_count == 1
