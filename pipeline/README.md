@@ -52,6 +52,7 @@ docker run --rm \
 | `GCP_REGION` | No | `us-central1` | BigQuery / GCS region |
 | `BQ_RAW_DATASET` | No | `raw` | BigQuery raw dataset name |
 | `DBT_MAXIMUM_BYTES_BILLED` | No | `12884901888` (12 GiB) | BigQuery per-query scan guardrail for `dbt build` |
+| `EMBEDDINGS_MAX_BYTES_BILLED` | No | `5368709120` (5 GiB) | BigQuery per-query scan guardrail for `src.embeddings` |
 
 ## Fail-Fast Behavior
 

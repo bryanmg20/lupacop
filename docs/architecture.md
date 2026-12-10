@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the architectural decisions behind **LupaCop** and explains how data flows through the **Google Cloud (BigQuery + Cloud Storage + dbt) ELT** pipeline (Phases 1–2), the **Hybrid RAG + Safe Text-to-SQL + FastAPI** backend (Phase 4), and the **React + Vite Web Frontend** (Phase 5 MVP).
+This document describes the architectural decisions behind **LupaCop** and explains how data flows through the **Google Cloud (BigQuery + Cloud Storage + dbt) ELT** pipeline (Phases 1–2), **Cloud Run Jobs + Cloud Scheduler** automation and alerting (Phase 3), the **Hybrid RAG + Safe Text-to-SQL + FastAPI** backend (Phase 4), and the **React + Vite Web Frontend** (Phase 5 MVP).
 
 > **Current data scope:** The active pipeline and web app cover **SECOP II — Contratos Electrónicos** (`raw.contracts` → `clean.stg_contracts` → `gold.contracts`). Expanding to *Procesos de contratación* and *Adiciones / modificaciones* and adding a shared backend query cache are planned for post-MVP (see [`ROADMAP.md`](ROADMAP.md)).
 
@@ -9,13 +9,13 @@ This document describes the architectural decisions behind **LupaCop** and expla
 ## 1. End-to-End ELT Flow
 
 ```
-SECOP II Socrata API (Contratos Electrónicos)
-        │  ($select=*,:id, $order=:id ASC, keyset pagination, retry backoff)
+Cloud Scheduler (05:00 America/Bogota, lupacop-scheduler-sa)
+        │  POST :run
         ▼
-  src/extract.py (extract_page)
-        │  5,000 rows per page
-        ▼
-  src/raw/loader.py (SHA-256 content_hash + NDJSON batch load)
+Cloud Run Job: lupacop-daily-elt (pipeline/Dockerfile, lupacop-pipeline-sa, fail-fast)
+  1. src.raw.pipeline (incremental signed contracts, 5,000 rows/page, 3-day lookback)
+  2. dbt build (partition-pruned gold.contracts MERGE + 20 tests)
+  3. src.embeddings.pipeline (incremental e5-small 384-dim vectors, --limit 5000)
         │
         ├──► BigQuery: raw.contracts         (append-only JSON payloads, partitioned by DATE(ingested_at))
         ├──► BigQuery: raw.ingestion_runs    (audit log of every run: status, counts, error)
@@ -75,20 +75,21 @@ flowchart LR
 
 ## 3. dbt Transformation Layer (`dbt/`)
 
-All SQL transformations and quality checks live under [`dbt/`](../dbt/) targeting BigQuery (`lupacop-data`, `us-central1`) with ADC (`oauth`) auth and a `1 GiB` `maximum_bytes_billed` guardrail.
+All SQL transformations and quality checks live under [`dbt/`](../dbt/) targeting BigQuery (`lupacop-data`, `us-central1`) with ADC (`oauth`) auth and a configurable `maximum_bytes_billed` guardrail (`DBT_MAXIMUM_BYTES_BILLED`, default `12 GiB` for pre-execution `MERGE` validation against ~`10 GiB` `gold.contracts`).
 
-- **Reusable Macros ([`dbt/macros/cleaning.sql`](../dbt/macros/cleaning.sql) & [`generate_schema_name.sql`](../dbt/macros/generate_schema_name.sql)):**
+- **Reusable Macros ([`dbt/macros/cleaning.sql`](../dbt/macros/cleaning.sql), [`stg_contracts_query.sql`](../dbt/macros/stg_contracts_query.sql) & [`generate_schema_name.sql`](../dbt/macros/generate_schema_name.sql)):**
   - `parse_secop_date`, `parse_secop_numeric`, `parse_secop_int`, `parse_secop_bool` (handles both `"Si"` and accented `"Sí"`), `clean_text` (strips accents/punctuation and normalizes sentinels like `"No definido"`/`"Sin Descripcion"` to `NULL`, with `uppercase=false` preserving Spanish accents/casing on RAG text), and `clean_id`.
+  - `select_cleaned_contracts` keeps the 96-field JSON extraction projection DRY across `clean.stg_contracts` and incremental `gold.contracts` reads.
   - `generate_schema_name` writes staging models directly to `clean` and marts directly to `gold`.
 - **Staging Layer — `clean.stg_contracts` (`view`):**
   - Deduplicates append-only `raw.contracts` using `QUALIFY ROW_NUMBER() OVER (PARTITION BY record_id ORDER BY ingested_at DESC, socrata_id DESC) = 1`.
   - Extracts, types, and cleans all 96 JSON payload fields + 4 ingestion metadata columns (`99` columns total) with `0` duplicate storage.
 - **Mart Layer — `gold.contracts` (`incremental` table, `merge` on `record_id`):**
-  - Filters new/updated rows via `WHERE ingested_at > (SELECT COALESCE(MAX(ingested_at), TIMESTAMP('1970-01-01')) FROM {{ this }})` and merges on `record_id` without duplicates (`5.2 MiB` scanned on zero-change re-runs vs. `~520 MiB` full raw table).
+  - In incremental mode, queries `MAX(ingested_at)` from `{{ this }}` and applies static `DATE(ingested_at)` partition pruning on `raw.contracts` before `QUALIFY` deduplication and cleaning (`where signing_date is not null`), reducing staging temp-table reads from `10.7 GiB` to `0.37 MiB` (`10 MiB` billed) and total `dbt build` billed bytes from `~86+ GiB` to **`2.16 GiB`** on the `5.69M`-row dataset.
   - **Partitioned** monthly by `signing_date` and **clustered** by `department`, `entity_name`, and `provider_document` for low-cost BI, Text-to-SQL, and RAG pre-filtering.
   - Excludes sensitive banking/personal fields (`bank_account_number`, `legal_rep_address`, official IDs) and adds derived columns (`signing_year`, `signing_month`, `contract_duration_days`, `payment_progress_pct`, `search_text`).
-- **Automated Data Quality & Unit Tests (`27` tests total):**
-  - `severity: error` (`unique`, `not_null` on keys and critical fields) — blocks `dbt build` on pipeline defects.
+- **Automated Data Quality & Unit Tests (`20` active tests: `18` data tests + `2` unit tests):**
+  - `severity: error` (`unique`, `not_null` on `stg_contracts.record_id` and `gold.contracts` keys/critical fields) — blocks `dbt build` on pipeline defects without redundantly scanning the `10.4 GiB` `payload` JSON column on the staging view.
   - `severity: warn` (`accepted_values` on `contract_state`, `dbt_utils.expression_is_true` on monetary non-negativity, and 4 singular tests in `dbt/tests/`) — surfaces known SECOP II source anomalies without breaking downstream consumers.
   - 2 native dbt unit tests verifying deduplication, cleaning macros, and derived mart metrics on synthetic inputs.
 - **CI Validation (`.github/workflows/ci.yml`):** runs `ruff`, `pytest`, and `dbt deps` + `dbt parse` (using `profiles.yml.example`) on every PR without requiring live BigQuery credentials.
@@ -99,15 +100,43 @@ All SQL transformations and quality checks live under [`dbt/`](../dbt/) targetin
 
 - **Incremental Embeddings (`src/embeddings/`):**
   - [`src/embeddings/model.py`](../src/embeddings/model.py): wraps `fastembed` (`intfloat/multilingual-e5-small`, 384-dim, mean pooling, L2 normalized) with E5 `passage: ` / `query: ` prefixes and length-sorted batching (`batch_size=16`) to minimize ONNX padding overhead.
-  - [`src/embeddings/bigquery.py`](../src/embeddings/bigquery.py) & [`pipeline.py`](../src/embeddings/pipeline.py): selects unembedded or updated rows via `LEFT JOIN` anti-join + `ingested_at > embedded_at` watermark, merges chunks via temporary staging tables into `gold.contract_embeddings` (monthly partitioned by `signing_date`, clustered by `department`), and creates `idx_contract_embeddings_ivf` (`IVF`, `COSINE`).
-- **Semantic Search (`src/search/semantic.py`):** normalizes Spanish department filters (including Bogotá D.C. aliases), pushes `department` and `signing_date` partition filters into BigQuery `VECTOR_SEARCH`, joins `gold.contracts` for full metadata + `process_url`, and enforces `maximum_bytes_billed = 500 MiB`.
-- **Safe Text-to-SQL (`src/search/schema_prompt.py`, `sql_guard.py`, `text_to_sql.py`):** builds a schema + convention prompt directly from [`dbt/models/marts/schema.yml`](../dbt/models/marts/schema.yml), parses candidate SQL with `sqlglot` (`read="bigquery"`), rejects any non-`SELECT`/DDL/DML or unauthorized table (`raw.*`, `clean.*`, `INFORMATION_SCHEMA`), clamps `LIMIT <= 100`, and executes with a `500 MiB` scan cap.
+  - [`src/embeddings/bigquery.py`](../src/embeddings/bigquery.py) & [`pipeline.py`](../src/embeddings/pipeline.py): selects unembedded or updated rows via `LEFT JOIN` anti-join + `ingested_at > embedded_at` watermark, enforces `EMBEDDINGS_MAX_BYTES_BILLED` (`5 GiB` default), merges chunks via temporary staging tables into `gold.contract_embeddings` (monthly partitioned by `signing_date`, clustered by `department`), and creates `idx_contract_embeddings_ivf` (`IVF`, `COSINE`).
+- **Semantic Search (`src/search/semantic.py`):** normalizes Spanish department filters (including Bogotá D.C. aliases), pushes `department` and `signing_date` partition filters into BigQuery `VECTOR_SEARCH`, joins `gold.contracts` for full metadata + `process_url`, and enforces `BQ_MAX_BYTES_BILLED` (`2 GiB` default).
+- **Safe Text-to-SQL (`src/search/schema_prompt.py`, `sql_guard.py`, `text_to_sql.py`):** builds a schema + convention prompt directly from [`dbt/models/marts/schema.yml`](../dbt/models/marts/schema.yml), parses candidate SQL with `sqlglot` (`read="bigquery"`), rejects any non-`SELECT`/DDL/DML or unauthorized table (`raw.*`, `clean.*`, `INFORMATION_SCHEMA`), clamps `LIMIT <= 100`, and executes with `BQ_MAX_BYTES_BILLED` (`2 GiB` default).
 - **Gemini Flash Hybrid Router (`src/router/`):** [`agent.py`](../src/router/agent.py) orchestrates Gemini tool calling (`search_contracts_semantic` and `run_analytics_sql`) with bounded turns, SQL self-correction retries, deduplicated SECOP II `SourceReference` extraction, and deterministic chart inference (`bar`, `line`, `table`) in [`charts.py`](../src/router/charts.py).
 - **FastAPI & Cloud Run Container (`api/`):** [`api/main.py`](../api/main.py) preloads `fastembed` during FastAPI lifespan startup and exposes `GET /health` and per-IP rate-limited `POST /ask` with CORS. [`api/Dockerfile`](../api/Dockerfile) uses an isolated `api/requirements.txt`, pre-bakes ONNX weights at image build time, and excludes `dbt/` and `src/raw/`. See [`docs/eval_mvp.md`](eval_mvp.md) for measured benchmark metrics.
 
 ---
 
-## 5. Web Frontend (`frontend/` — Phase 5 MVP)
+## 5. Orchestration, Alerting & Operational Runbook (Phase 3)
+
+- **Unified Runner & Isolated Container ([`scripts/run_daily_elt.py`](../scripts/run_daily_elt.py), [`pipeline/Dockerfile`](../pipeline/Dockerfile)):**
+  - Executes `extract` → `dbt_build` → `embeddings` strictly in order with fail-fast exit codes, structured single-line JSON step logs, `--dry-run`, `--smoke-test`, and `--skip-*` flags.
+  - Packaged with `pipeline/requirements.txt`, pre-installed `dbt_utils`, and pre-cached `intfloat/multilingual-e5-small` ONNX weights (`910.67 MB` compressed in Artifact Registry `us-central1-docker.pkg.dev/lupacop-data/lupacop/pipeline` with [`pipeline/cleanup-policy.json`](../pipeline/cleanup-policy.json) keeping the latest 2 versions).
+- **Serverless Scheduling & Least-Privilege IAM ([`pipeline/deploy.sh`](../pipeline/deploy.sh)):**
+  - **Cloud Run Job (`lupacop-daily-elt`, `us-central1`):** `2 vCPU`, `4 GiB RAM`, `--max-retries=2`, `--task-timeout=30m`, `--args="--source=contracts,--mode=incremental,--page-size=5000,--embeddings-limit=5000"`.
+  - **Cloud Scheduler (`lupacop-daily-elt-schedule`):** runs daily at `05:00 America/Bogota` (`0 5 * * *`).
+  - **Service accounts (zero JSON keys):** `lupacop-pipeline-sa` (`roles/bigquery.dataEditor`, `roles/bigquery.jobUser` on `lupacop-data`, `roles/storage.objectAdmin` scoped to `gs://lupacop-data-raw`) and `lupacop-scheduler-sa` (`roles/run.invoker` scoped to `lupacop-daily-elt`).
+- **BigQuery Cost Guardrails (`maximum_bytes_billed`):**
+
+| Layer | Config / Env Var | Cap | Measured Runtime Billed |
+|---|---|---|---|
+| `dbt` (`dbt/profiles.yml.example`) | `DBT_MAXIMUM_BYTES_BILLED` | `12 GiB` (`12884901888`) | `2.16 GiB` per incremental `dbt build` |
+| `embeddings` (`src/embeddings/`) | `EMBEDDINGS_MAX_BYTES_BILLED` | `5 GiB` (`5368709120`) | `2.82 GiB` per run (`pending_sql` + `MERGE`) |
+| `API` (`src/search/`) | `BQ_MAX_BYTES_BILLED` | `2 GiB` (`2147483648`) | `~10–300 MiB` per query |
+
+- **Monitoring & Budget Alerts ([`pipeline/setup_alerts.sh`](../pipeline/setup_alerts.sh), [`pipeline/alert-policy.json`](../pipeline/alert-policy.json)):**
+  - **Failure alert:** Log-based Cloud Monitoring policy `LupaCop Daily ELT Job Failure` (`conditionMatchedLog` on `cloudaudit.googleapis.com/system_event` `severity="ERROR"` for `lupacop-daily-elt`) notifies `bryanmontoyagalindo@gmail.com` on any failed execution.
+  - **Billing budget alert:** GCP Billing Budget `LupaCop Monthly Budget (8,500 COP / ~2 USD)` on `lupacop-data` notifies at `50%`, `80%`, `100%` actual spend and `100%` forecasted spend.
+- **Measured Daily Run Duration & Cost (`5.69M` contracts):**
+  - Full Cloud Run Job execution (`7,058` extracted rows + `dbt build` + `5,000` embedded rows): `8m19.4s` container wall time (`430.8 s` pipeline).
+  - BigQuery reads: `5.22 GiB/run` (`~157 GiB/month` at daily cadence — `$0` within the `1 TiB/month` free tier).
+  - Storage: `~59.80 GiB` active BigQuery tables (`~$1.00 USD/month` above the `10 GiB` free tier) + `910.67 MB` Artifact Registry (`~$0.04 USD/month` above the `0.5 GB` free tier). Cloud Run Jobs + Cloud Scheduler stay within GCP free tier (`$0`).
+- **Operational Runbook:** See [`pipeline/README.md`](../pipeline/README.md) for manual execution (`gcloud run jobs execute`), bounded smoke tests (`--smoke-test`), zero-duplicate backfills, and Cloud Logging / `raw.ingestion_runs` triage commands.
+
+---
+
+## 6. Web Frontend (`frontend/` — Phase 5 MVP)
 
 The web application lives under [`frontend/`](../frontend/) and is built with **React 19**, **TypeScript**, **Vite 7**, **Tailwind CSS v4**, **React Router v7**, and **Recharts**.
 
@@ -126,7 +155,7 @@ The web application lives under [`frontend/`](../frontend/) and is built with **
 
 ---
 
-## 6. How to Add a New SECOP II Source (Post-MVP)
+## 7. How to Add a New SECOP II Source (Post-MVP)
 
 1. Add the dataset URL env var to `.env` and `.env.example` (e.g., `API_SECOPII_PROCESSES`).
 2. Register a new `SourceConfig` entry in [`src/raw/sources.py`](../src/raw/sources.py).
@@ -135,7 +164,7 @@ The web application lives under [`frontend/`](../frontend/) and is built with **
 
 ---
 
-## 7. Key Trade-offs
+## 8. Key Trade-offs
 
 | Decision | Benefit | Trade-off |
 |----------|---------|-----------|
@@ -149,6 +178,6 @@ The web application lives under [`frontend/`](../frontend/) and is built with **
 
 ---
 
-## 8. Legacy Reference (`v0.1.1` PostgreSQL ETL)
+## 9. Legacy Reference (`v0.1.1` PostgreSQL ETL)
 
 Prior to Phase 1, the pipeline ran `SECOP II API → pandas transforms → PostgreSQL 15 Star Schema → FastAPI v0.1` on a DigitalOcean Droplet. That code was retired in Phase 2 (`#46`) and remains permanently archived at git tag [`v0.1.1`](https://github.com/bryanmg20/lupacop/releases/tag/v0.1.1).

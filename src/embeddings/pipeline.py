@@ -3,12 +3,15 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
+from google.cloud import bigquery
+
 from src.embeddings.bigquery import (
     DEFAULT_EMBEDDINGS_TABLE,
     DEFAULT_GOLD_DATASET,
     build_pending_contracts_query,
     create_vector_index,
     ensure_embeddings_table,
+    get_embeddings_max_bytes_billed,
     upsert_embeddings_batch,
 )
 from src.embeddings.model import DEFAULT_EMBEDDING_MODEL, embed_passages, get_embedding_model
@@ -38,6 +41,7 @@ def run_embeddings_pipeline(
     bq_chunk_size: int = 1000,
     create_index: bool = False,
     location: str = DEFAULT_REGION,
+    max_bytes_billed: int | None = None,
 ) -> dict[str, Any]:
     """Run incremental embedding generation from gold.contracts to gold.contract_embeddings."""
     if batch_size <= 0:
@@ -45,6 +49,7 @@ def run_embeddings_pipeline(
     if bq_chunk_size <= 0:
         raise ValueError("bq_chunk_size must be positive.")
 
+    resolved_max_bytes = get_embeddings_max_bytes_billed(max_bytes_billed)
     client = get_bq_client(project_id=project_id)
     resolved_project = client.project
     ensure_embeddings_table(
@@ -62,7 +67,8 @@ def run_embeddings_pipeline(
         limit=limit,
     )
     logger.info("Querying pending contracts to embed...")
-    query_job = client.query(pending_sql)
+    pending_config = bigquery.QueryJobConfig(maximum_bytes_billed=resolved_max_bytes)
+    query_job = client.query(pending_sql, job_config=pending_config)
     row_iterator = query_job.result(page_size=bq_chunk_size)
 
     model = None
@@ -99,6 +105,7 @@ def run_embeddings_pipeline(
             project_id=resolved_project,
             dataset_id=gold_dataset,
             table_name=embeddings_table,
+            max_bytes_billed=resolved_max_bytes,
         )
 
     for row in row_iterator:
