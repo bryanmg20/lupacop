@@ -7,10 +7,12 @@ from google.api_core.exceptions import BadRequest
 from google.cloud import bigquery
 
 from src.embeddings.bigquery import (
+    DEFAULT_EMBEDDINGS_MAX_BYTES_BILLED,
     EMBEDDINGS_TABLE_SCHEMA,
     build_pending_contracts_query,
     create_vector_index,
     ensure_embeddings_table,
+    get_embeddings_max_bytes_billed,
     upsert_embeddings_batch,
 )
 from src.embeddings.model import (
@@ -242,3 +244,53 @@ def test_get_embedding_model_ignores_empty_cache_env(monkeypatch):
         get_embedding_model(model_name="BAAI/bge-small-en-v1.5")
     mock_cls.assert_called_once_with(model_name="BAAI/bge-small-en-v1.5", cache_dir=None)
     _MODEL_CACHE.clear()
+
+
+def test_embeddings_max_bytes_billed_defaults_env_and_validation(monkeypatch):
+    monkeypatch.delenv("EMBEDDINGS_MAX_BYTES_BILLED", raising=False)
+    assert get_embeddings_max_bytes_billed() == DEFAULT_EMBEDDINGS_MAX_BYTES_BILLED
+
+    monkeypatch.setenv("EMBEDDINGS_MAX_BYTES_BILLED", "1073741824")
+    assert get_embeddings_max_bytes_billed() == 1073741824
+    assert get_embeddings_max_bytes_billed(2048) == 2048
+
+    with pytest.raises(ValueError, match="positive"):
+        get_embeddings_max_bytes_billed(0)
+
+    monkeypatch.setenv("EMBEDDINGS_MAX_BYTES_BILLED", "-5")
+    with pytest.raises(ValueError, match="positive"):
+        get_embeddings_max_bytes_billed()
+
+
+def test_embeddings_queries_enforce_maximum_bytes_billed():
+    mock_client = MagicMock()
+    mock_client.project = "lupacop-data"
+    pending_job = MagicMock()
+    pending_job.result.return_value = iter(
+        [
+            {
+                "record_id": "R1",
+                "search_text": "Contrato uno",
+                "signing_date": date(2026, 5, 10),
+                "department": "ANTIOQUIA",
+            }
+        ]
+    )
+    merge_job = MagicMock()
+    mock_client.query.side_effect = [pending_job, merge_job]
+    mock_client.load_table_from_json.return_value = MagicMock()
+
+    mock_model = MagicMock()
+    mock_model.embed.return_value = iter([np.ones(EMBEDDING_DIMENSION, dtype=np.float32)])
+
+    with (
+        patch("src.embeddings.pipeline.get_bq_client", return_value=mock_client),
+        patch("src.embeddings.pipeline.get_embedding_model", return_value=mock_model),
+    ):
+        run_embeddings_pipeline(max_bytes_billed=4_294_967_296)
+
+    assert mock_client.query.call_count == 2
+    for call in mock_client.query.call_args_list:
+        job_config = call.kwargs["job_config"]
+        assert isinstance(job_config, bigquery.QueryJobConfig)
+        assert job_config.maximum_bytes_billed == 4_294_967_296

@@ -19,7 +19,7 @@ Take the project from the initial PostgreSQL ETL (**v0.1.0**) to a **v1.0.0** (w
 | CodeRabbit | Adopted (free OSS plan) | 0.2 |
 | **BigQuery + Cloud Storage (GCS)** — raw ELT layer & checkpoints | Adopted | 1 |
 | **dbt (`dbt-bigquery`)** — staging → marts & data quality tests | Adopted | 2 |
-| **Orchestration** (Airflow or Cloud Run Jobs + Scheduler) | New | 3 |
+| **Orchestration** (Cloud Run Jobs + Scheduler + Cloud Monitoring) | Adopted | 3 |
 | **Hybrid RAG & Text-to-SQL** (BigQuery `VECTOR_SEARCH` + `fastembed` + Gemini + `sqlglot` + FastAPI) | Adopted | 4 |
 | **Web frontend + dynamic charts** (React 19 + Vite + Tailwind + Recharts; deploy on Cloud Run + Vercel / Cloudflare Pages) | Adopted (MVP built) | 5 |
 | **PySpark** (optional comparison / large-scale processing) | Optional / Later | Later |
@@ -106,14 +106,17 @@ More datasets are added only when they answer a new user question (see *Later*).
 
 **I should be able to explain:** incremental models, why staging is separate from marts, OBT vs. star schema trade-offs in BigQuery, and what each data quality test catches.
 
-### Phase 3 — Orchestration & Automation *(Only remaining phase before MVP launch)*
-**Technologies:** Apache Airflow (or lightweight Cloud Run Jobs + Cloud Scheduler — decide when starting based on cost/complexity).
+### Phase 3 — Orchestration & Automation *(Deployed; awaiting 2+ consecutive 05:00 AM runs to close `#75`)*
+**Technologies:** Cloud Run Jobs + Cloud Scheduler (`05:00 America/Bogota`), Artifact Registry, Cloud Monitoring, GCP Billing Budgets, least-privilege IAM (zero JSON keys).
 
-- Automated scheduled ELT runs (extract → BigQuery raw → dbt build → incremental embeddings → quality checks)
-- Retries, failure alerts, and safe backfills
-- Budget alerts and cost guardrails (`maximum_bytes_billed`) enforced from day 1
+- Unified fail-fast daily ELT runner (`scripts/run_daily_elt.py`) and isolated `pipeline/Dockerfile` with pre-cached ONNX weights and `dbt_utils` (`#73`), plus partition-pruned incremental `gold.contracts` cutting `dbt build` scans from `~86+ GiB` to `2.16 GiB` (`5.22 GiB/run` total).
+- Automated serverless deployment (`pipeline/deploy.sh`) with `lupacop-pipeline-sa`, `lupacop-scheduler-sa`, Artifact Registry `keep-latest-2` cleanup policy (`910.67 MB`), Cloud Run Job (`2 vCPU`, `4 GiB RAM`, `--max-retries=2`, `--embeddings-limit=5000`), and Cloud Scheduler (`0 5 * * *` `America/Bogota`) (`#74`).
+- Configured Cloud Monitoring failure alerts (`LupaCop Daily ELT Job Failure`), `8,500 COP` (~`\$2 USD/month`) GCP Billing Budget alerts, and `maximum_bytes_billed` guardrails across `dbt` (`12 GiB`), `embeddings` (`5 GiB`), and `API` (`2 GiB`) (`#75`).
 
-**I should be able to explain:** what happens when a task fails, how to backfill without duplicates, and trade-offs between Airflow and serverless scheduling.
+**I should be able to explain:**
+- *What happens when a task fails?* `scripts/run_daily_elt.py` fails fast so downstream steps (`dbt_build` / `embeddings`) never run on incomplete data; Cloud Run Jobs retries up to `--max-retries=2`, logs structured JSON events to Cloud Logging, records failed raw runs in `raw.ingestion_runs`, and triggers the Cloud Monitoring email alert.
+- *How to backfill without duplicates?* `raw.contracts` is append-only with resumable GCS `:id` checkpoints (`--mode=initial`), `clean.stg_contracts` deduplicates via `QUALIFY ROW_NUMBER()`, and `gold.contracts` + `gold.contract_embeddings` both use idempotent `MERGE` on `record_id`.
+- *Trade-offs between Airflow and serverless scheduling?* Cloud Run Jobs + Cloud Scheduler have `$0` idle cost (no always-on scheduler/worker VMs or Postgres metadata DB), scale-to-zero containers, and simple IAM, whereas Airflow excels at complex multi-DAG fan-out/backfill UIs at the cost of persistent infrastructure and maintenance.
 
 ### Phase 4 — Hybrid RAG + Text-to-SQL Backend ✅
 **Technologies:** `fastembed` (`intfloat/multilingual-e5-small` ONNX), BigQuery `VECTOR_SEARCH` + `IVF` index, `sqlglot` AST guardrails, Gemini Flash (`gemini-flash-lite-latest`), FastAPI + Docker (`Cloud Run`-ready).
@@ -189,10 +192,15 @@ More datasets are added only when they answer a new user question (see *Later*).
 | 2026-12-07 | 4 | Used Gemini Flash (`gemini-flash-lite-latest`) tool calling + isolated `api/Dockerfile` pre-caching ONNX weights (excluding `dbt` & `src/raw`) | Fast low-cost routing (~11.2 s median end-to-end, no 503 bottlenecks) and lean Cloud Run container cold starts |
 | 2026-12-08 | 5 | Shipped the Web MVP (`frontend/`) focused on **Contratos electrónicos** first; deferred Procesos/Adiciones APIs and shared backend query cache to Post-MVP | Lets us finish Phase 3 orchestration and publish a clean, focused `v1.0.0` MVP without scope creep |
 | 2026-12-08 | 5 | Adopted an editorial data-journalism aesthetic (Newsreader + DM Sans, warm paper/ink palette, plain-language loading, collapsible SQL) | Makes LupaCop approachable for citizens and journalists while keeping full technical auditability one click away |
+| 2026-12-10 | 3 | Adopted **Cloud Run Jobs + Cloud Scheduler** (`05:00 America/Bogota`) over Airflow, with `keep-latest-2` Artifact Registry cleanup, `--embeddings-limit=5000`, and partition-pruned incremental `gold.contracts` | Eliminates always-on VM/Airflow costs (`$0` compute free tier), prevents job timeouts, and drops daily BigQuery reads from `~90 GiB/run` to `5.22 GiB/run` (`~157 GiB/month`, inside `1 TiB/month` free tier) |
 
 ## 8. Changelog
 
 ### [Unreleased]
+- **Phase 3 Orchestration, Alerting & Cost Guardrails deployed (`#73`, `#74`, `#75`):**
+  - Built fail-fast daily ELT runner (`scripts/run_daily_elt.py`), isolated `pipeline/Dockerfile`, and partition-pruned incremental `gold.contracts` cutting daily BigQuery scans to `5.22 GiB/run` (`#73`).
+  - Deployed `lupacop-daily-elt` Cloud Run Job, `lupacop-daily-elt-schedule` (`05:00 America/Bogota`), Artifact Registry (`lupacop/pipeline`, `910.67 MB`, `keep-latest-2`), and least-privilege service accounts via `pipeline/deploy.sh`; fixed incremental SOQL filter to require `fecha_de_firma IS NOT NULL` (`#74`).
+  - Configured Cloud Monitoring job-failure email alerts, `8,500 COP` (~`\$2 USD/month`) GCP Billing Budget alert (`pipeline/setup_alerts.sh`), `5 GiB` `EMBEDDINGS_MAX_BYTES_BILLED` guardrail, and updated `docs/architecture.md` + `docs/ROADMAP.md` (`#75`).
 - **Phase 5 Web MVP built** (`frontend/` + editorial redesign):
   - Built LupaCop Web MVP (`React 19`, `Vite 7`, `TypeScript`, `Tailwind CSS v4`, `Recharts`) integrated with local FastAPI (`/health`, `/ask`), interactive charts, sortable tables, CSV/PNG/PDF export, SECOP II source drawer, local browser history, and frontend CI (`#69`, `#70`).
   - Redesigned frontend with editorial typography/palette, explicit SECOP II electronic contracts scope, plain-language loading steps, collapsible *"Detalles técnicos"* SQL viewer, and print-safe vector PDF charts (`#71`).

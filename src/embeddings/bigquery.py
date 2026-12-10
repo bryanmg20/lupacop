@@ -1,3 +1,4 @@
+import os
 import uuid
 from collections.abc import Sequence
 from typing import Any
@@ -12,6 +13,20 @@ logger = get_logger(__name__)
 DEFAULT_GOLD_DATASET = "gold"
 DEFAULT_EMBEDDINGS_TABLE = "contract_embeddings"
 DEFAULT_VECTOR_INDEX_NAME = "idx_contract_embeddings_ivf"
+DEFAULT_EMBEDDINGS_MAX_BYTES_BILLED = 5 * 1024 * 1024 * 1024  # 5 GiB cost guardrail
+
+
+def get_embeddings_max_bytes_billed(override: int | None = None) -> int:
+    """Resolve and validate the BigQuery maximum_bytes_billed guardrail for embeddings."""
+    if override is not None:
+        value = int(override)
+    else:
+        raw = os.getenv("EMBEDDINGS_MAX_BYTES_BILLED", "").strip()
+        value = int(raw) if raw else DEFAULT_EMBEDDINGS_MAX_BYTES_BILLED
+    if value <= 0:
+        raise ValueError(f"EMBEDDINGS_MAX_BYTES_BILLED must be positive, got {value}.")
+    return value
+
 
 EMBEDDINGS_TABLE_SCHEMA: list[bigquery.SchemaField] = [
     bigquery.SchemaField(
@@ -120,11 +135,13 @@ def upsert_embeddings_batch(
     project_id: str,
     dataset_id: str = DEFAULT_GOLD_DATASET,
     table_name: str = DEFAULT_EMBEDDINGS_TABLE,
+    max_bytes_billed: int | None = None,
 ) -> int:
     """Load embeddings into a temporary staging table and MERGE into the target table."""
     if not rows:
         return 0
 
+    resolved_max_bytes = get_embeddings_max_bytes_billed(max_bytes_billed)
     target_id = f"{project_id}.{dataset_id}.{table_name}"
     staging_name = f"_tmp_{table_name}_{uuid.uuid4().hex[:12]}"
     staging_id = f"{project_id}.{dataset_id}.{staging_name}"
@@ -156,7 +173,8 @@ WHEN NOT MATCHED THEN
     INSERT (record_id, embedding, embedding_model, embedded_at, signing_date, department)
     VALUES (source.record_id, source.embedding, source.embedding_model, source.embedded_at, source.signing_date, source.department)
 """.strip()
-        client.query(merge_sql).result()
+        merge_config = bigquery.QueryJobConfig(maximum_bytes_billed=resolved_max_bytes)
+        client.query(merge_sql, job_config=merge_config).result()
         return len(rows)
     finally:
         client.delete_table(staging_id, not_found_ok=True)
