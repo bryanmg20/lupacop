@@ -35,6 +35,8 @@ export interface ExecutionMetadata {
   bytes_billed: number
   tool_calls: string[]
   latency_ms: number
+  cached?: boolean
+  cached_at?: string | null
 }
 
 export type TableRow = Record<string, unknown>

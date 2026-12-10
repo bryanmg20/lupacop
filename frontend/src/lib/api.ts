@@ -112,20 +112,29 @@ export function normalizeQuestion(q: string): string {
   return q.trim().replace(/\s+/g, ' ')
 }
 
-export function ask(question: string): Promise<AskResponse> {
+export function ask(
+  question: string,
+  opts: { bypassCache?: boolean } = {},
+): Promise<AskResponse> {
   const q = normalizeQuestion(question)
-  const existing = inflight.get(q)
+  const bypass = Boolean(opts.bypassCache)
+  const inflightKey = `${q}|${bypass ? '1' : '0'}`
+  const existing = inflight.get(inflightKey)
   if (existing) return existing
+  const body: { question: string; bypass_cache?: boolean } = { question: q }
+  if (bypass) {
+    body.bypass_cache = true
+  }
   const p = request<AskResponse>(
     '/ask',
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question: q }),
+      body: JSON.stringify(body),
     },
     ASK_TIMEOUT_MS,
-  ).finally(() => inflight.delete(q))
-  inflight.set(q, p)
+  ).finally(() => inflight.delete(inflightKey))
+  inflight.set(inflightKey, p)
   return p
 }
 

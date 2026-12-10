@@ -26,6 +26,7 @@ class AskRequest(BaseModel):
     """Natural-language procurement question payload."""
 
     question: str = Field(..., min_length=3, max_length=1000)
+    bypass_cache: bool = False
 
 
 __all__ = [

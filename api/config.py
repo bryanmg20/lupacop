@@ -40,9 +40,17 @@ class Settings:
     rate_limit_window_seconds: int = 60
     fastembed_cache_path: str | None = None
     preload_embedding_model: bool = True
+    cache_enabled: bool = True
+    cache_backend: str = "memory"
+    cache_ttl_seconds: int = 86400
+    cache_max_entries: int = 512
+    cache_epoch: str | None = None
+    cache_epoch_refresh_seconds: int = 60
+    firestore_cache_collection: str = "query_cache"
 
     @classmethod
     def from_env(cls) -> "Settings":
+        cache_backend = _clean_env("CACHE_BACKEND", "memory").lower() or "memory"
         return cls(
             gcp_project_id=_clean_env("GCP_PROJECT_ID", "lupacop-data"),
             gcp_region=_clean_env("GCP_REGION", "us-central1"),
@@ -52,4 +60,11 @@ class Settings:
             rate_limit_window_seconds=int(_clean_env("RATE_LIMIT_WINDOW_SECONDS", "60")),
             fastembed_cache_path=_clean_env("FASTEMBED_CACHE_PATH") or None,
             preload_embedding_model=_parse_bool(_clean_env("PRELOAD_EMBEDDING_MODEL") or None, default=True),
+            cache_enabled=_parse_bool(_clean_env("CACHE_ENABLED") or None, default=True),
+            cache_backend=cache_backend,
+            cache_ttl_seconds=int(_clean_env("CACHE_TTL_SECONDS", "86400")),
+            cache_max_entries=int(_clean_env("CACHE_MAX_ENTRIES", "512")),
+            cache_epoch=_clean_env("CACHE_EPOCH") or None,
+            cache_epoch_refresh_seconds=int(_clean_env("CACHE_EPOCH_REFRESH_SECONDS", "60")),
+            firestore_cache_collection=_clean_env("FIRESTORE_CACHE_COLLECTION", "query_cache"),
         )

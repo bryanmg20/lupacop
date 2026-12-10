@@ -39,7 +39,7 @@ export function useAsk(question: string | null, opts: { force?: boolean; onSucce
     if (!isValid || cached) return
     let cancelled = false
 
-    ask(normalized)
+    ask(normalized, { bypassCache: forceRun })
       .then((response) => {
         const entry = saveToHistory(normalized, response)
         if (cancelled) return
@@ -68,7 +68,7 @@ export function useAsk(question: string | null, opts: { force?: boolean; onSucce
     return () => {
       cancelled = true
     }
-  }, [isValid, cached, normalized, requestKey])
+  }, [isValid, cached, normalized, requestKey, forceRun])
 
   const retry = useCallback(() => {
     if (!isValid) return

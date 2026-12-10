@@ -41,6 +41,8 @@ class ExecutionMetadata(BaseModel):
     bytes_billed: int = 0
     tool_calls: list[str] = Field(default_factory=list)
     latency_ms: int = 0
+    cached: bool = False
+    cached_at: str | None = None
 
 
 class AskResponse(BaseModel):

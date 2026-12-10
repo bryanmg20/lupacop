@@ -35,7 +35,14 @@ export function TechDetails({ response }: { response: AskResponse }) {
           </div>
           <div>
             <dt className="text-subtle">Tiempo</dt>
-            <dd className="num mt-0.5 text-ink-2">{formatMs(m.latency_ms)}</dd>
+            <dd className="num mt-0.5 text-ink-2">
+              {formatMs(m.latency_ms)}
+              {m.cached && (
+                <span className="ml-1.5 text-subtle" title={m.cached_at ?? undefined}>
+                  · en caché
+                </span>
+              )}
+            </dd>
           </div>
           <div>
             <dt className="text-subtle">Datos leídos en BigQuery</dt>
