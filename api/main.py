@@ -30,7 +30,7 @@ from api.telemetry import (
 from src.bq_client import get_bq_client
 from src.embeddings.model import DEFAULT_EMBEDDING_MODEL, get_embedding_model
 from src.logger import get_logger
-from src.router.agent import HybridQueryRouter, get_genai_client
+from src.router.agent import GeminiUnavailableError, HybridQueryRouter, get_genai_client
 
 logger = get_logger(__name__)
 
@@ -343,6 +343,18 @@ def create_app(
                 _make_event(event_status="error", error_code="bad_request"),
             )
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        except GeminiUnavailableError as exc:
+            await _release_reserved_slot()
+            await asyncio.to_thread(
+                record_event_safely,
+                active_sink,
+                _make_event(event_status="error", error_code="llm_unavailable"),
+            )
+            logger.warning("Gemini temporarily unavailable during /ask: %s", exc)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=str(exc),
+            ) from exc
         except Exception as exc:
             await _release_reserved_slot()
             await asyncio.to_thread(

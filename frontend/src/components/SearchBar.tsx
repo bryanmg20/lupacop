@@ -19,7 +19,7 @@ export function SearchBar({
   disabled = false,
   size = 'hero',
   autoFocus = false,
-  placeholder = 'Ej: ¿Cuáles son los 5 departamentos con mayor valor contratado en 2026?',
+  placeholder = 'Consulta en LupaCop...',
 }: SearchBarProps) {
   const [value, setValue] = useState(initialValue)
   const [touched, setTouched] = useState(false)
@@ -147,9 +147,7 @@ export function SearchBar({
             {error}
           </span>
         ) : hero ? (
-          <span className="text-subtle">
-            Las consultas se registran de forma anónima para mejorar LupaCop.
-          </span>
+          <span className="text-subtle">Consultas anónimas para mejorar LupaCop.</span>
         ) : (
           <span />
         )}

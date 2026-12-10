@@ -9,6 +9,7 @@ from api.config import Settings
 from api.main import create_app
 from api.rate_limit import DailyQuotaManager, DailyQuotaStore, InMemoryDailyQuotaStore, RateLimiter
 from api.telemetry import InMemoryQueryLogSink, QueryLogEvent, QueryLogSink, hash_visitor_id
+from src.router.agent import GeminiUnavailableError
 from src.router.schemas import AskResponse, ChartSeries, ChartSpec, ExecutionMetadata, SourceReference
 
 
@@ -528,3 +529,28 @@ def test_ask_succeeds_even_when_telemetry_sink_raises():
         res = client.post("/ask", json={"question": "Consulta resiliente"})
         assert res.status_code == 200
         assert res.json()["metadata"]["query_id"] is not None
+
+
+def test_ask_gemini_unavailable_returns_500_and_releases_daily_quota():
+    sink = InMemoryQueryLogSink()
+    mock_router = MagicMock()
+    mock_router.ask.side_effect = [
+        GeminiUnavailableError("El modelo de IA está con alta demanda temporal. Intenta de nuevo en unos segundos."),
+        _sample_ask_response("Consulta recuperada"),
+    ]
+    quota = DailyQuotaManager(store=InMemoryDailyQuotaStore(), ip_limit=1, global_limit=10, bytes_limit=100_000_000)
+    app = create_app(settings=_test_settings(), router=mock_router, daily_quota=quota, query_log_sink=sink)
+    headers = {"X-Forwarded-For": "203.0.113.99"}
+
+    with TestClient(app) as client:
+        failed = client.post("/ask", json={"question": "Consulta con pico 503"}, headers=headers)
+        assert failed.status_code == 500
+        assert "alta demanda temporal" in failed.json()["detail"]
+
+        recovered = client.post("/ask", json={"question": "Consulta recuperada"}, headers=headers)
+        assert recovered.status_code == 200
+
+    assert [(e.status, e.error_code) for e in sink.events] == [
+        ("error", "llm_unavailable"),
+        ("ok", None),
+    ]
