@@ -138,6 +138,7 @@ staged as (
     {% else %}
     from {{ ref('stg_contracts') }}
     {% endif %}
+    where signing_date is not null
 ),
 
 enriched as (

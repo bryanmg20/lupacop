@@ -31,14 +31,20 @@ def test_initial_with_cursor():
 
 def test_incremental_without_cursor():
     clause = build_where_clause("incremental", since_update=date(2026, 11, 27), since_signing=date(2026, 11, 25))
-    assert clause == "(ultima_actualizacion >= '2026-11-27' OR fecha_de_firma >= '2026-11-25')"
+    assert (
+        clause
+        == "fecha_de_firma IS NOT NULL AND (ultima_actualizacion >= '2026-11-27' OR fecha_de_firma >= '2026-11-25')"
+    )
 
 
 def test_incremental_with_cursor():
     clause = build_where_clause(
         "incremental", last_row_id="row-abc", since_update=date(2026, 11, 27), since_signing=date(2026, 11, 25)
     )
-    assert clause == "(ultima_actualizacion >= '2026-11-27' OR fecha_de_firma >= '2026-11-25') AND :id > 'row-abc'"
+    assert (
+        clause
+        == "fecha_de_firma IS NOT NULL AND (ultima_actualizacion >= '2026-11-27' OR fecha_de_firma >= '2026-11-25') AND :id > 'row-abc'"
+    )
 
 
 def test_incremental_requires_start_dates():

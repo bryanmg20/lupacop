@@ -47,6 +47,7 @@ def build_where_clause(
         if since_update is None or since_signing is None:
             raise ValueError("Incremental mode needs since_update and since_signing.")
         clause = (
+            "fecha_de_firma IS NOT NULL AND "
             f"(ultima_actualizacion >= {quote(since_update.isoformat())}"
             f" OR fecha_de_firma >= {quote(since_signing.isoformat())})"
         )
