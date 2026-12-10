@@ -5,6 +5,7 @@ import {
   ask,
   describeRateLimitError,
   normalizeQuestion,
+  sendFeedback,
   validateQuestion,
 } from '../api'
 import { VISITOR_STORAGE_KEY, getVisitorId, resetVisitorIdCacheForTest } from '../visitor'
@@ -150,5 +151,36 @@ describe('api validation helpers', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const headers = fetchMock.mock.calls[0][1].headers as Record<string, string>
     expect(headers['X-Visitor-Id']).toBe(firstId)
+  })
+
+  it('sendFeedback sends per-answer votes and general feedback with trimmed comments', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      new Response(
+        JSON.stringify({
+          status: 'recorded',
+          feedback_id: 'fb-1',
+          query_id: 'q-1',
+          vote: 'down',
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await sendFeedback({ query_id: 'q-1', vote: 'down', comment: '  faltaron datos de 2026  ' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/feedback')
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({
+      query_id: 'q-1',
+      vote: 'down',
+      comment: 'faltaron datos de 2026',
+    })
+
+    await sendFeedback({ vote: 'general', comment: '  Excelente buscador   ' })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body as string)).toEqual({
+      vote: 'general',
+      comment: 'Excelente buscador',
+    })
   })
 })
