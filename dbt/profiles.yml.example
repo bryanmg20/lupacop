@@ -12,5 +12,6 @@ lupacop:
       threads: 4
       priority: interactive
       job_execution_timeout_seconds: 300
-      # Cost guardrail: 1 GiB max billed per query (adjust if full backfill rebuild exceeds 1 GiB)
-      maximum_bytes_billed: 1073741824
+      # Cost guardrail per query (default 15 GiB to accommodate 5.7M-row raw.contracts scans;
+      # override via DBT_MAXIMUM_BYTES_BILLED).
+      maximum_bytes_billed: "{{ env_var('DBT_MAXIMUM_BYTES_BILLED', '16106127360') | as_number }}"
