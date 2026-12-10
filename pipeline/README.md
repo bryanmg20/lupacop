@@ -51,7 +51,7 @@ docker run --rm \
 | `GCP_PROJECT_ID` | Yes | `lupacop-data` (dbt) | Google Cloud project ID |
 | `GCP_REGION` | No | `us-central1` | BigQuery / GCS region |
 | `BQ_RAW_DATASET` | No | `raw` | BigQuery raw dataset name |
-| `DBT_MAXIMUM_BYTES_BILLED` | No | `16106127360` (15 GiB) | BigQuery per-query scan guardrail for `dbt build` |
+| `DBT_MAXIMUM_BYTES_BILLED` | No | `12884901888` (12 GiB) | BigQuery per-query scan guardrail for `dbt build` |
 
 ## Fail-Fast Behavior
 
