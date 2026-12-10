@@ -1,4 +1,4 @@
-import { Check, Copy, ThumbsDown, ThumbsUp } from 'lucide-react'
+import { Check, Copy, Link2, ThumbsDown, ThumbsUp } from 'lucide-react'
 import { motion } from 'motion/react'
 import { Children, cloneElement, isValidElement, useState, type FormEvent, type ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
@@ -47,8 +47,17 @@ const markdownComponents: Components = {
   ),
 }
 
-export function AnswerCard({ answer, queryId }: { answer: string; queryId?: string | null }) {
+export function AnswerCard({
+  answer,
+  queryId,
+  shareUrl,
+}: {
+  answer: string
+  queryId?: string | null
+  shareUrl?: string
+}) {
   const [copied, setCopied] = useState(false)
+  const [copiedLink, setCopiedLink] = useState(false)
   const initialSaved = queryId ? votedAnswers.get(queryId) : undefined
   const [prevQueryId, setPrevQueryId] = useState(queryId)
   const [vote, setVote] = useState<'up' | 'down' | null>(() => initialSaved?.vote ?? null)
@@ -62,6 +71,7 @@ export function AnswerCard({ answer, queryId }: { answer: string; queryId?: stri
   if (prevQueryId !== queryId) {
     const saved = queryId ? votedAnswers.get(queryId) : undefined
     setPrevQueryId(queryId)
+    setCopiedLink(false)
     setVote(saved?.vote ?? null)
     setShowCommentBox(false)
     setComment('')
@@ -76,6 +86,17 @@ export function AnswerCard({ answer, queryId }: { answer: string; queryId?: stri
       await navigator.clipboard.writeText(answer)
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1800)
+    } catch {
+      /* clipboard denied */
+    }
+  }
+
+  const copyShareUrl = async () => {
+    if (!shareUrl) return
+    try {
+      await navigator.clipboard.writeText(shareUrl)
+      setCopiedLink(true)
+      window.setTimeout(() => setCopiedLink(false), 1800)
     } catch {
       /* clipboard denied */
     }
@@ -127,21 +148,40 @@ export function AnswerCard({ answer, queryId }: { answer: string; queryId?: stri
         <h2 id="answer-heading" className="eyebrow">
           Respuesta
         </h2>
-        <button
-          type="button"
-          onClick={copy}
-          className="no-print inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:bg-surface-2 hover:text-ink"
-        >
-          {copied ? (
-            <>
-              <Check className="size-3.5 text-ok" aria-hidden="true" /> Copiada
-            </>
-          ) : (
-            <>
-              <Copy className="size-3.5" aria-hidden="true" /> Copiar
-            </>
+        <div className="no-print flex items-center gap-1.5">
+          {shareUrl && (
+            <button
+              type="button"
+              onClick={copyShareUrl}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+            >
+              {copiedLink ? (
+                <>
+                  <Check className="size-3.5 text-ok" aria-hidden="true" /> Enlace copiado
+                </>
+              ) : (
+                <>
+                  <Link2 className="size-3.5" aria-hidden="true" /> Copiar enlace
+                </>
+              )}
+            </button>
           )}
-        </button>
+          <button
+            type="button"
+            onClick={copy}
+            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+          >
+            {copied ? (
+              <>
+                <Check className="size-3.5 text-ok" aria-hidden="true" /> Copiada
+              </>
+            ) : (
+              <>
+                <Copy className="size-3.5" aria-hidden="true" /> Copiar
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
       <div className="prose-answer">
