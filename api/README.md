@@ -36,6 +36,8 @@ docker run --rm -p 8080:8080 \
   -e DAILY_GLOBAL_LIMIT=300 \
   -e DAILY_GLOBAL_BYTES_LIMIT=26843545600 \
   -e QUOTA_BACKEND=memory \
+  -e TELEMETRY_ENABLED=true \
+  -e TELEMETRY_BACKEND=noop \
   lupacop-api:local
 ```
 

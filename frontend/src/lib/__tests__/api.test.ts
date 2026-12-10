@@ -7,9 +7,11 @@ import {
   normalizeQuestion,
   validateQuestion,
 } from '../api'
+import { VISITOR_STORAGE_KEY, getVisitorId, resetVisitorIdCacheForTest } from '../visitor'
 
 describe('api validation helpers', () => {
   afterEach(() => {
+    resetVisitorIdCacheForTest()
     vi.unstubAllGlobals()
   })
 
@@ -103,5 +105,50 @@ describe('api validation helpers', () => {
         expect(copy.body).toContain('Se agotaron los cupos gratuitos de hoy, vuelve mañana')
       }
     }
+  })
+
+  it('persists an anonymous visitor id in localStorage and sends X-Visitor-Id on ask()', async () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, val: string) => {
+        store.set(key, val)
+      },
+      removeItem: (key: string) => {
+        store.delete(key)
+      },
+    })
+
+    const firstId = getVisitorId()
+    expect(firstId).toMatch(/^[0-9a-f-]{36}$/i)
+    expect(store.get(VISITOR_STORAGE_KEY)).toBe(firstId)
+
+    resetVisitorIdCacheForTest()
+    expect(getVisitorId()).toBe(firstId)
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          question: 'contratos salud',
+          answer: 'ok',
+          sources: [],
+          table: [],
+          metadata: {
+            route: 'sql',
+            sql_queries: [],
+            bytes_billed: 0,
+            tool_calls: [],
+            latency_ms: 5,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await ask('contratos salud')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const headers = fetchMock.mock.calls[0][1].headers as Record<string, string>
+    expect(headers['X-Visitor-Id']).toBe(firstId)
   })
 })

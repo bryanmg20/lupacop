@@ -37,6 +37,7 @@ export interface ExecutionMetadata {
   latency_ms: number
   cached?: boolean
   cached_at?: string | null
+  query_id?: string | null
 }
 
 export type TableRow = Record<string, unknown>
