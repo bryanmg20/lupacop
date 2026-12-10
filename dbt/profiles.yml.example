@@ -12,5 +12,7 @@ lupacop:
       threads: 4
       priority: interactive
       job_execution_timeout_seconds: 300
-      # Cost guardrail: 1 GiB max billed per query (adjust if full backfill rebuild exceeds 1 GiB)
-      maximum_bytes_billed: 1073741824
+      # Cost guardrail per query (default 12 GiB: BigQuery's pre-execution check for unpruned
+      # MERGE against ~10 GiB gold.contracts requires >10.5 GB even though runtime billed bytes
+      # are ~1.5-2 GiB; override via DBT_MAXIMUM_BYTES_BILLED).
+      maximum_bytes_billed: "{{ env_var('DBT_MAXIMUM_BYTES_BILLED', '12884901888') | as_number }}"

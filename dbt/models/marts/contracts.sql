@@ -13,7 +13,50 @@
     )
 }}
 
-with staged as (
+{% if is_incremental() %}
+    -- depends_on: {{ ref('stg_contracts') }}
+    {% set max_ingested_date = '1970-01-01' %}
+    {% set max_ingested_at = '1970-01-01 00:00:00.000000+00' %}
+    {% if execute %}
+        {% set watermark_query %}
+            select
+                format_date('%Y-%m-%d', date(coalesce(max(ingested_at), timestamp('1970-01-01 00:00:00+00')))) as max_date,
+                format_timestamp('%Y-%m-%d %H:%M:%E6S+00', coalesce(max(ingested_at), timestamp('1970-01-01 00:00:00+00'))) as max_ts
+            from {{ this }}
+        {% endset %}
+        {% set watermark_rows = run_query(watermark_query) %}
+        {% if watermark_rows and watermark_rows.rows | length > 0 %}
+            {% set max_ingested_date = watermark_rows.columns[0].values()[0] %}
+            {% set max_ingested_at = watermark_rows.columns[1].values()[0] %}
+        {% endif %}
+    {% endif %}
+{% endif %}
+
+with
+{% if is_incremental() %}
+deduplicated as (
+    select
+        record_id,
+        socrata_id,
+        content_hash,
+        ingested_at,
+        run_id,
+        payload
+    from {{ source('raw', 'contracts') }}
+    where date(ingested_at) >= date('{{ max_ingested_date }}')
+      and ingested_at > timestamp('{{ max_ingested_at }}')
+    qualify row_number() over (
+        partition by record_id
+        order by ingested_at desc, socrata_id desc
+    ) = 1
+),
+
+staged_source as (
+    {{ select_cleaned_contracts('deduplicated') }}
+),
+{% endif %}
+
+staged as (
     select
         record_id,
         contract_id,
@@ -90,12 +133,10 @@ with staged as (
         -- Audit metadata
         ingested_at,
         run_id
-    from {{ ref('stg_contracts') }}
     {% if is_incremental() %}
-    where ingested_at > (
-        select coalesce(max(ingested_at), timestamp('1970-01-01 00:00:00+00'))
-        from {{ this }}
-    )
+    from staged_source
+    {% else %}
+    from {{ ref('stg_contracts') }}
     {% endif %}
 ),
 

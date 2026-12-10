@@ -1,0 +1,11 @@
+# Isolated Cloud Run Job dependencies for the LupaCop daily ELT pipeline
+# (extract -> dbt build -> incremental embeddings).
+# Excludes FastAPI, Gemini router, sqlglot, and dev/test tooling.
+pandas==2.3.3
+requests==2.34.2
+python-dotenv==1.2.4
+google-cloud-bigquery==3.47.1
+google-cloud-storage==3.17.3
+dbt-core==1.12.8
+dbt-bigquery==1.12.5
+fastembed==0.9.1

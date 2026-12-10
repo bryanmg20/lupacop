@@ -7,7 +7,8 @@ models:
       Extracts all 96 SECOP II JSON payload fields, applies consistent type casting
       and text/boolean/sentinel normalization, and keeps the latest ingested version
       per record_id. Preserves Spanish accents and casing on descriptive text fields
-      for Phase 4 RAG embeddings.
+      for Phase 4 RAG embeddings. JSON-extracted column data tests run on the
+      columnar gold.contracts mart to avoid redundant 10+ GiB view scans.
     columns:
       - name: record_id
         description: "Primary deduplication key from raw.contracts (SECOP II id_contrato)."
@@ -16,9 +17,6 @@ models:
           - not_null
       - name: contract_id
         description: "Cleaned SECOP II contract identifier (id_contrato)."
-        data_tests:
-          - unique
-          - not_null
       - name: process_id
         description: "SECOP II procurement process identifier (proceso_de_compra)."
       - name: contract_reference
@@ -27,14 +25,10 @@ models:
         description: "UNSPSC main category code (codigo_de_categoria_principal)."
       - name: entity_id
         description: "SECOP II public entity code (codigo_entidad)."
-        data_tests:
-          - not_null
       - name: entity_nit
         description: "Tax identification number (NIT) of the contracting public entity."
       - name: provider_id
         description: "SECOP II awarded supplier code (codigo_proveedor)."
-        data_tests:
-          - not_null
       - name: provider_document
         description: "Tax or national ID document of the awarded supplier."
       - name: entity_name
@@ -63,22 +57,6 @@ models:
         description: "True if the awarded supplier is a consortium or temporary union (es_grupo)."
       - name: contract_state
         description: "Normalized uppercase contract status (e.g. EN EJECUCION, MODIFICADO, TERMINADO)."
-        data_tests:
-          - accepted_values:
-              arguments:
-                values:
-                  - "CERRADO"
-                  - "EN EJECUCION"
-                  - "MODIFICADO"
-                  - "TERMINADO"
-                  - "APROBADO"
-                  - "CEDIDO"
-                  - "SUSPENDIDO"
-                  - "PRORROGADO"
-                  - "ENVIADO PROVEEDOR"
-                  - "EN APROBACION"
-              config:
-                severity: warn
       - name: contract_type
         description: "Normalized uppercase contract type (e.g. PRESTACION DE SERVICIOS, SUMINISTROS)."
       - name: contracting_modality
@@ -103,8 +81,6 @@ models:
         description: "Physical address where the contract is executed."
       - name: signing_date
         description: "Contract signing date (fecha_de_firma)."
-        data_tests:
-          - not_null
       - name: start_date
         description: "Contract execution start date (fecha_de_inicio_del_contrato)."
       - name: end_date
@@ -127,8 +103,6 @@ models:
         description: "End date of asset reversion obligations, if applicable."
       - name: contract_value
         description: "Total contract value in COP (valor_del_contrato)."
-        data_tests:
-          - not_null
       - name: paid_value
         description: "Total amount paid to date in COP (valor_pagado)."
       - name: advance_payment_value
