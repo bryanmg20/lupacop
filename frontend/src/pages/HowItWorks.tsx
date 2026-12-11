@@ -52,7 +52,7 @@ const NODES: PipelineNode[] = [
     icon: Cloud,
     metrics: [
       { label: 'Filas raw', value: formatInt(PROJECT_FACTS.rawRows) },
-      { label: 'Almacenamiento', value: '519,7 MiB' },
+      { label: 'Almacenamiento', value: `${PROJECT_FACTS.rawGiB} GiB` },
       { label: 'Región', value: 'us-central1' },
     ],
     summary:
@@ -89,14 +89,14 @@ const NODES: PipelineNode[] = [
     metrics: [
       { label: 'Filas', value: formatInt(PROJECT_FACTS.contracts) },
       { label: 'Columnas', value: String(PROJECT_FACTS.goldColumns) },
-      { label: 'Peso lógico', value: `${PROJECT_FACTS.goldMiB} MiB` },
+      { label: 'Peso lógico', value: `${PROJECT_FACTS.goldGiB} GiB` },
     ],
     summary:
       'gold.contracts es el mart analítico incremental particionado mensualmente por signing_date y clusterizado por departamento, entidad y proveedor.',
     details: [
-      'Re-ejecución incremental MERGE procesa solo ~5,2 MiB (~99% menos escaneo).',
-      `${PROJECT_FACTS.dbtTests} pruebas dbt automatizadas (22 PASS, 5 WARN documentando anomalías reales de SECOP II, 0 ERROR).`,
-      'Almacenamiento total del proyecto: 0,983 GiB dentro del nivel gratuito de 10 GiB.',
+      'Actualización diaria automatizada en Cloud Run Jobs + Cloud Scheduler (05:00 America/Bogota).',
+      'Re-ejecución incremental MERGE con poda de particiones (escaneo acotado frente a recarga completa).',
+      `${PROJECT_FACTS.dbtTests} verificaciones dbt automatizadas (17 PASS, 5 WARN documentando anomalías reales de SECOP II, 0 ERROR).`,
     ],
   },
   {
@@ -111,9 +111,9 @@ const NODES: PipelineNode[] = [
       { label: 'Costo inferencia', value: '$0 (ONNX CPU)' },
     ],
     summary:
-      'Pipeline incremental con fastembed que vectoriza el objeto y contexto de cada contrato en gold.contract_embeddings con índice IVF / COSINE.',
+      'Pipeline incremental con fastembed (2 pasos + WRITE_APPEND a 0 bytes) que vectoriza contratos en gold.contract_embeddings con índice IVF / COSINE.',
     details: [
-      'BigQuery VECTOR_SEARCH con pushdown de filtros por department y signing_date.',
+      `${formatInt(PROJECT_FACTS.contracts)} vectores almacenados (${PROJECT_FACTS.embeddingsGiB} GiB) con BigQuery VECTOR_SEARCH y pushdown por department y signing_date.`,
       'Permite encontrar contratos por significado (ej. "alimentación escolar PAE" o "mantenimiento vial") sin depender de palabras exactas.',
     ],
   },
@@ -141,15 +141,15 @@ const NODES: PipelineNode[] = [
     subtitle: 'Respuesta verificable',
     icon: Server,
     metrics: [
-      { label: 'Endpoints', value: 'GET /health · POST /ask' },
+      { label: 'Endpoints', value: 'GET /health · POST /ask · /feedback' },
       { label: 'Empaquetado', value: 'Docker (Cloud Run)' },
       { label: 'Frontend', value: 'React + Vite + Recharts' },
     ],
     summary:
-      'API en FastAPI con rate-limiting, pesos ONNX precargados en la imagen Docker y esta interfaz web enfocada en evidencia verificable.',
+      'API en FastAPI con caché de nivel 1, cuotas diarias por IP/global/bytes, telemetría anónima y una interfaz web enfocada en evidencia verificable.',
     details: [
-      'Cada respuesta entrega narrativa en Markdown, datos tabulares, especificación de gráfico, fuentes SECOP II y metadatos de ejecución.',
-      'Historial local en el navegador, deep links (?q=), exportación a CSV, PNG y Markdown.',
+      'Cada respuesta entrega narrativa en Markdown, datos tabulares, gráfico, fuentes SECOP II, votación 👍/👎 y query_id trazable.',
+      'Historial local en el navegador, permalinks (?q=) y exportación a CSV, PNG, PDF y Markdown con atribución oficial neutral.',
     ],
   },
 ]
