@@ -95,13 +95,15 @@ export const ROUTE_META: Record<Route, { label: string; short: string; descripti
   },
 }
 
-/** Measured project facts (README / docs/eval_mvp.md). */
+/** Measured project facts from lupacop-data BigQuery warehouse and evals. */
 export const PROJECT_FACTS = {
-  contracts: 275_100,
-  rawRows: 276_100,
-  goldMiB: 486.7,
+  contracts: 5_689_339,
+  rawRows: 6_066_038,
+  rawGiB: 11.15,
+  goldGiB: 9.82,
+  embeddingsGiB: 16.73,
   goldColumns: 66,
-  dbtTests: 27,
+  dbtTests: 22,
   medianLatencyS: 11.2,
   bytesCapMiB: 500,
   sqlRowLimit: 100,
