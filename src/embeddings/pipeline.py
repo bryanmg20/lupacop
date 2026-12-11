@@ -8,7 +8,9 @@ from google.cloud import bigquery
 from src.embeddings.bigquery import (
     DEFAULT_EMBEDDINGS_TABLE,
     DEFAULT_GOLD_DATASET,
-    build_pending_contracts_query,
+    append_embeddings_batch,
+    build_contracts_by_ids_query,
+    build_pending_ids_query,
     create_vector_index,
     ensure_embeddings_table,
     get_embeddings_max_bytes_billed,
@@ -40,6 +42,7 @@ def run_embeddings_pipeline(
     batch_size: int = 16,
     bq_chunk_size: int = 1000,
     create_index: bool = False,
+    include_updated: bool = False,
     location: str = DEFAULT_REGION,
     max_bytes_billed: int | None = None,
 ) -> dict[str, Any]:
@@ -59,28 +62,43 @@ def run_embeddings_pipeline(
         location=location,
     )
 
-    pending_sql = build_pending_contracts_query(
+    pending_ids_sql = build_pending_ids_query(
         project_id=resolved_project,
         gold_dataset=gold_dataset,
         embeddings_table=embeddings_table,
         since_year=since_year,
         limit=limit,
+        include_updated=include_updated,
     )
-    logger.info("Querying pending contracts to embed...")
+    logger.info("Querying pending contract IDs to embed...")
     pending_config = bigquery.QueryJobConfig(maximum_bytes_billed=resolved_max_bytes)
-    query_job = client.query(pending_sql, job_config=pending_config)
-    row_iterator = query_job.result(page_size=bq_chunk_size)
+    id_job = client.query(pending_ids_sql, job_config=pending_config)
+    pending_items = [dict(row) for row in id_job.result()]
 
     model = None
     total_embedded = 0
     started_at = time.monotonic()
 
-    chunk: list[dict[str, Any]] = []
-
-    def _process_chunk(records: list[dict[str, Any]]) -> int:
+    def _process_id_chunk(id_chunk: list[dict[str, Any]]) -> int:
         nonlocal model
+        if not id_chunk:
+            return 0
+
+        record_ids = [str(item["record_id"]) for item in id_chunk]
+        signing_dates = [item.get("signing_date") for item in id_chunk]
+        details_sql = build_contracts_by_ids_query(
+            project_id=resolved_project,
+            signing_dates=signing_dates,
+            gold_dataset=gold_dataset,
+        )
+        details_config = bigquery.QueryJobConfig(
+            query_parameters=[bigquery.ArrayQueryParameter("record_ids", "STRING", record_ids)],
+            maximum_bytes_billed=resolved_max_bytes,
+        )
+        records = [dict(row) for row in client.query(details_sql, job_config=details_config).result()]
         if not records:
             return 0
+
         if model is None:
             model = get_embedding_model(model_name=model_name)
 
@@ -99,29 +117,29 @@ def run_embeddings_pipeline(
             }
             for rec, vec in zip(records, vectors, strict=True)
         ]
-        return upsert_embeddings_batch(
+        if include_updated:
+            return upsert_embeddings_batch(
+                client,
+                payload_rows,
+                project_id=resolved_project,
+                dataset_id=gold_dataset,
+                table_name=embeddings_table,
+                max_bytes_billed=resolved_max_bytes,
+            )
+        return append_embeddings_batch(
             client,
             payload_rows,
             project_id=resolved_project,
             dataset_id=gold_dataset,
             table_name=embeddings_table,
-            max_bytes_billed=resolved_max_bytes,
         )
 
-    for row in row_iterator:
-        chunk.append(dict(row))
-        if len(chunk) >= bq_chunk_size:
-            loaded = _process_chunk(chunk)
-            total_embedded += loaded
-            elapsed = max(time.monotonic() - started_at, 1e-6)
-            logger.info(f"Embedded and merged {total_embedded} rows ({total_embedded / elapsed:.1f} rows/s).")
-            chunk.clear()
-
-    if chunk:
-        loaded = _process_chunk(chunk)
+    for idx in range(0, len(pending_items), bq_chunk_size):
+        loaded = _process_id_chunk(pending_items[idx : idx + bq_chunk_size])
         total_embedded += loaded
         elapsed = max(time.monotonic() - started_at, 1e-6)
-        logger.info(f"Embedded and merged {total_embedded} rows ({total_embedded / elapsed:.1f} rows/s).")
+        action = "merged" if include_updated else "appended"
+        logger.info(f"Embedded and {action} {total_embedded} rows ({total_embedded / elapsed:.1f} rows/s).")
 
     elapsed_total = max(time.monotonic() - started_at, 1e-6)
     index_result = None
@@ -171,6 +189,11 @@ def main() -> None:
         action="store_true",
         help="Create BigQuery IVF COSINE VECTOR INDEX after embedding.",
     )
+    parser.add_argument(
+        "--include-updated",
+        action="store_true",
+        help="Also re-embed and MERGE contracts updated after their previous embedded_at timestamp.",
+    )
     args = parser.parse_args()
 
     run_embeddings_pipeline(
@@ -180,6 +203,7 @@ def main() -> None:
         batch_size=args.batch_size,
         bq_chunk_size=args.bq_chunk_size,
         create_index=args.create_index,
+        include_updated=args.include_updated,
     )
 
 

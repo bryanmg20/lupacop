@@ -9,7 +9,10 @@ from google.cloud import bigquery
 from src.embeddings.bigquery import (
     DEFAULT_EMBEDDINGS_MAX_BYTES_BILLED,
     EMBEDDINGS_TABLE_SCHEMA,
+    append_embeddings_batch,
+    build_contracts_by_ids_query,
     build_pending_contracts_query,
+    build_pending_ids_query,
     create_vector_index,
     ensure_embeddings_table,
     get_embeddings_max_bytes_billed,
@@ -120,13 +123,72 @@ def test_build_pending_contracts_query_includes_anti_join_and_filters():
     )
     assert "`lupacop-data.gold.contracts` AS c" in sql
     assert "LEFT JOIN `lupacop-data.gold.contract_embeddings` AS e" in sql
-    assert "e.record_id IS NULL OR c.ingested_at > e.embedded_at" in sql
+    assert "e.record_id IS NULL" in sql
+    assert "c.ingested_at > e.embedded_at" not in sql
     assert "c.search_text IS NOT NULL" in sql
     assert "c.signing_year >= 2026" in sql
     assert "LIMIT 500" in sql
 
 
-def test_upsert_embeddings_batch_loads_staging_merges_and_cleans_up():
+def test_build_pending_ids_query_skips_search_text_and_supports_include_updated():
+    sql_default = build_pending_ids_query(
+        project_id="lupacop-data",
+        since_year=2026,
+        limit=5000,
+    )
+    assert "c.record_id" in sql_default
+    assert "c.signing_date" in sql_default
+    assert "search_text" not in sql_default
+    assert "e.record_id IS NULL" in sql_default
+    assert "ingested_at" not in sql_default
+    assert "c.signing_year >= 2026" in sql_default
+    assert "LIMIT 5000" in sql_default
+
+    sql_updated = build_pending_ids_query(
+        project_id="lupacop-data",
+        include_updated=True,
+    )
+    assert "e.record_id IS NULL OR c.ingested_at > e.embedded_at" in sql_updated
+
+
+def test_build_contracts_by_ids_query_prunes_monthly_partitions_and_nulls():
+    sql = build_contracts_by_ids_query(
+        project_id="lupacop-data",
+        signing_dates=[date(2026, 12, 10), "2026-12-01", None],
+    )
+    assert "record_id IN UNNEST(@record_ids)" in sql
+    assert "search_text IS NOT NULL" in sql
+    assert "signing_date >= DATE '2026-12-01' AND signing_date < DATE '2027-01-01'" in sql
+    assert "signing_date IS NULL" in sql
+
+
+def test_append_embeddings_batch_loads_directly_with_write_append():
+    mock_client = MagicMock()
+    load_job = MagicMock()
+    mock_client.load_table_from_json.return_value = load_job
+
+    rows = [
+        {
+            "record_id": "CO1.PCCNTR.1",
+            "embedding": [0.1] * EMBEDDING_DIMENSION,
+            "embedding_model": "intfloat/multilingual-e5-small",
+            "embedded_at": "2026-12-11T10:00:00+00:00",
+            "signing_date": "2026-12-10",
+            "department": "ANTIOQUIA",
+        }
+    ]
+    count = append_embeddings_batch(mock_client, rows, project_id="lupacop-data")
+
+    assert count == 1
+    mock_client.query.assert_not_called()
+    mock_client.create_table.assert_not_called()
+    mock_client.load_table_from_json.assert_called_once()
+    assert mock_client.load_table_from_json.call_args.args[1] == "lupacop-data.gold.contract_embeddings"
+    job_config = mock_client.load_table_from_json.call_args.kwargs["job_config"]
+    assert job_config.write_disposition == bigquery.WriteDisposition.WRITE_APPEND
+
+
+def test_upsert_embeddings_batch_loads_staging_merges_with_partition_pruning_and_cleans_up():
     mock_client = MagicMock()
     load_job = MagicMock()
     query_job = MagicMock()
@@ -150,7 +212,8 @@ def test_upsert_embeddings_batch_loads_staging_merges_and_cleans_up():
     mock_client.load_table_from_json.assert_called_once()
     merge_sql = mock_client.query.call_args.args[0]
     assert "MERGE `lupacop-data.gold.contract_embeddings` AS target" in merge_sql
-    assert "ON target.record_id = source.record_id" in merge_sql
+    assert "target.record_id = source.record_id" in merge_sql
+    assert "target.signing_date >= DATE '2026-06-01' AND target.signing_date < DATE '2026-07-01'" in merge_sql
     mock_client.delete_table.assert_called_once()
     assert mock_client.delete_table.call_args.kwargs == {"not_found_ok": True}
 
@@ -177,9 +240,9 @@ def test_create_vector_index_falls_back_if_storing_rejected():
 def test_run_embeddings_pipeline_skips_when_no_pending_rows():
     mock_client = MagicMock()
     mock_client.project = "lupacop-data"
-    query_job = MagicMock()
-    query_job.result.return_value = iter([])
-    mock_client.query.return_value = query_job
+    id_job = MagicMock()
+    id_job.result.return_value = []
+    mock_client.query.return_value = id_job
 
     with (
         patch("src.embeddings.pipeline.get_bq_client", return_value=mock_client),
@@ -188,14 +251,19 @@ def test_run_embeddings_pipeline_skips_when_no_pending_rows():
         summary = run_embeddings_pipeline(since_year=2026, limit=100)
 
     assert summary["rows_embedded"] == 0
+    assert mock_client.query.call_count == 1
     mock_get_model.assert_not_called()
     mock_client.load_table_from_json.assert_not_called()
 
 
-def test_run_embeddings_pipeline_chunks_and_upserts():
+def test_run_embeddings_pipeline_uses_two_step_lookup_and_write_append_by_default():
     mock_client = MagicMock()
     mock_client.project = "lupacop-data"
-    pending_rows = [
+    pending_ids = [
+        {"record_id": "R1", "signing_date": date(2026, 5, 10)},
+        {"record_id": "R2", "signing_date": date(2026, 5, 11)},
+    ]
+    detail_rows = [
         {
             "record_id": "R1",
             "search_text": "Contrato uno",
@@ -209,10 +277,11 @@ def test_run_embeddings_pipeline_chunks_and_upserts():
             "department": "VALLE DEL CAUCA",
         },
     ]
-    pending_job = MagicMock()
-    pending_job.result.return_value = iter(pending_rows)
-    merge_job = MagicMock()
-    mock_client.query.side_effect = [pending_job, merge_job]
+    id_job = MagicMock()
+    id_job.result.return_value = pending_ids
+    details_job = MagicMock()
+    details_job.result.return_value = detail_rows
+    mock_client.query.side_effect = [id_job, details_job]
     mock_client.load_table_from_json.return_value = MagicMock()
 
     mock_model = MagicMock()
@@ -230,11 +299,54 @@ def test_run_embeddings_pipeline_chunks_and_upserts():
         summary = run_embeddings_pipeline(since_year=2026, bq_chunk_size=10, batch_size=2)
 
     assert summary["rows_embedded"] == 2
-    loaded_rows = mock_client.load_table_from_json.call_args.args[0]
+    # Only step-1 ID query and step-2 details query (no MERGE query!).
+    assert mock_client.query.call_count == 2
+    loaded_rows, target_table = mock_client.load_table_from_json.call_args.args
+    assert target_table == "lupacop-data.gold.contract_embeddings"
     assert len(loaded_rows) == 2
     assert loaded_rows[0]["record_id"] == "R1"
     assert loaded_rows[0]["signing_date"] == "2026-05-10"
     assert len(loaded_rows[0]["embedding"]) == EMBEDDING_DIMENSION
+    assert (
+        mock_client.load_table_from_json.call_args.kwargs["job_config"].write_disposition
+        == bigquery.WriteDisposition.WRITE_APPEND
+    )
+
+
+def test_run_embeddings_pipeline_include_updated_uses_merge_and_enforces_bytes_billed():
+    mock_client = MagicMock()
+    mock_client.project = "lupacop-data"
+    id_job = MagicMock()
+    id_job.result.return_value = [{"record_id": "R1", "signing_date": date(2026, 5, 10)}]
+    details_job = MagicMock()
+    details_job.result.return_value = [
+        {
+            "record_id": "R1",
+            "search_text": "Contrato uno",
+            "signing_date": date(2026, 5, 10),
+            "department": "ANTIOQUIA",
+        }
+    ]
+    merge_job = MagicMock()
+    mock_client.query.side_effect = [id_job, details_job, merge_job]
+    mock_client.load_table_from_json.return_value = MagicMock()
+
+    mock_model = MagicMock()
+    mock_model.embed.return_value = iter([np.ones(EMBEDDING_DIMENSION, dtype=np.float32)])
+
+    with (
+        patch("src.embeddings.pipeline.get_bq_client", return_value=mock_client),
+        patch("src.embeddings.pipeline.get_embedding_model", return_value=mock_model),
+    ):
+        summary = run_embeddings_pipeline(max_bytes_billed=4_294_967_296, include_updated=True)
+
+    assert summary["rows_embedded"] == 1
+    assert mock_client.query.call_count == 3
+    for call in mock_client.query.call_args_list:
+        job_config = call.kwargs["job_config"]
+        assert isinstance(job_config, bigquery.QueryJobConfig)
+        assert job_config.maximum_bytes_billed == 4_294_967_296
+    assert "MERGE `lupacop-data.gold.contract_embeddings` AS target" in mock_client.query.call_args_list[2].args[0]
 
 
 def test_get_embedding_model_ignores_empty_cache_env(monkeypatch):
@@ -260,37 +372,3 @@ def test_embeddings_max_bytes_billed_defaults_env_and_validation(monkeypatch):
     monkeypatch.setenv("EMBEDDINGS_MAX_BYTES_BILLED", "-5")
     with pytest.raises(ValueError, match="positive"):
         get_embeddings_max_bytes_billed()
-
-
-def test_embeddings_queries_enforce_maximum_bytes_billed():
-    mock_client = MagicMock()
-    mock_client.project = "lupacop-data"
-    pending_job = MagicMock()
-    pending_job.result.return_value = iter(
-        [
-            {
-                "record_id": "R1",
-                "search_text": "Contrato uno",
-                "signing_date": date(2026, 5, 10),
-                "department": "ANTIOQUIA",
-            }
-        ]
-    )
-    merge_job = MagicMock()
-    mock_client.query.side_effect = [pending_job, merge_job]
-    mock_client.load_table_from_json.return_value = MagicMock()
-
-    mock_model = MagicMock()
-    mock_model.embed.return_value = iter([np.ones(EMBEDDING_DIMENSION, dtype=np.float32)])
-
-    with (
-        patch("src.embeddings.pipeline.get_bq_client", return_value=mock_client),
-        patch("src.embeddings.pipeline.get_embedding_model", return_value=mock_model),
-    ):
-        run_embeddings_pipeline(max_bytes_billed=4_294_967_296)
-
-    assert mock_client.query.call_count == 2
-    for call in mock_client.query.call_args_list:
-        job_config = call.kwargs["job_config"]
-        assert isinstance(job_config, bigquery.QueryJobConfig)
-        assert job_config.maximum_bytes_billed == 4_294_967_296
