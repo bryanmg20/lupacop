@@ -1,6 +1,7 @@
 import os
 import uuid
 from collections.abc import Sequence
+from datetime import date, datetime
 from typing import Any
 
 from google.api_core.exceptions import GoogleAPICallError
@@ -94,20 +95,120 @@ def ensure_embeddings_table(
     return created
 
 
+def _parse_year_month(value: Any) -> tuple[int, int] | None:
+    if value is None:
+        return None
+    if isinstance(value, (date, datetime)):
+        return (value.year, value.month)
+    parsed = date.fromisoformat(str(value).strip()[:10])
+    return (parsed.year, parsed.month)
+
+
+def _month_partition_predicates(dates: Sequence[Any], column: str) -> str:
+    """Build partition-pruning monthly DATE predicates for ``column``."""
+    months: set[tuple[int, int]] = set()
+    has_null = False
+    for raw in dates:
+        ym = _parse_year_month(raw)
+        if ym is None:
+            has_null = True
+        else:
+            months.add(ym)
+
+    clauses: list[str] = []
+    for year, month in sorted(months):
+        next_year, next_month = (year + 1, 1) if month == 12 else (year, month + 1)
+        clauses.append(
+            f"({column} >= DATE '{year:04d}-{month:02d}-01' AND {column} < DATE '{next_year:04d}-{next_month:02d}-01')"
+        )
+    if has_null:
+        clauses.append(f"{column} IS NULL")
+    if not clauses:
+        return ""
+    if len(clauses) == 1:
+        return clauses[0]
+    return f"({' OR '.join(clauses)})"
+
+
+def build_pending_ids_query(
+    project_id: str,
+    gold_dataset: str = DEFAULT_GOLD_DATASET,
+    embeddings_table: str = DEFAULT_EMBEDDINGS_TABLE,
+    since_year: int | None = None,
+    limit: int | None = None,
+    include_updated: bool = False,
+) -> str:
+    """Build step-1 SQL selecting only pending ``record_id`` and ``signing_date`` (avoids scanning ``search_text``)."""
+    contracts_ref = f"`{project_id}.{gold_dataset}.contracts`"
+    embeddings_ref = f"`{project_id}.{gold_dataset}.{embeddings_table}`"
+
+    delta_predicate = (
+        "(e.record_id IS NULL OR c.ingested_at > e.embedded_at)" if include_updated else "e.record_id IS NULL"
+    )
+    filters = [delta_predicate]
+    if since_year is not None:
+        filters.append(f"c.signing_year >= {int(since_year)}")
+
+    where_clause = "\n  AND ".join(filters)
+    limit_clause = f"\nLIMIT {int(limit)}" if limit is not None else ""
+
+    return f"""
+SELECT
+    c.record_id,
+    c.signing_date
+FROM {contracts_ref} AS c
+LEFT JOIN {embeddings_ref} AS e
+    ON c.record_id = e.record_id
+WHERE {where_clause}
+ORDER BY c.signing_date DESC, c.record_id ASC{limit_clause}
+""".strip()
+
+
+def build_contracts_by_ids_query(
+    project_id: str,
+    signing_dates: Sequence[Any],
+    gold_dataset: str = DEFAULT_GOLD_DATASET,
+) -> str:
+    """Build step-2 partition-pruned SQL fetching ``search_text`` for ``@record_ids``."""
+    contracts_ref = f"`{project_id}.{gold_dataset}.contracts`"
+    filters = [
+        "record_id IN UNNEST(@record_ids)",
+        "search_text IS NOT NULL",
+    ]
+    partition_filter = _month_partition_predicates(signing_dates, "signing_date")
+    if partition_filter:
+        filters.append(partition_filter)
+
+    where_clause = "\n  AND ".join(filters)
+    return f"""
+SELECT
+    record_id,
+    search_text,
+    signing_date,
+    department
+FROM {contracts_ref}
+WHERE {where_clause}
+""".strip()
+
+
 def build_pending_contracts_query(
     project_id: str,
     gold_dataset: str = DEFAULT_GOLD_DATASET,
     embeddings_table: str = DEFAULT_EMBEDDINGS_TABLE,
     since_year: int | None = None,
     limit: int | None = None,
+    include_updated: bool = False,
 ) -> str:
     """Build SQL selecting unembedded or updated contracts from gold.contracts."""
     contracts_ref = f"`{project_id}.{gold_dataset}.contracts`"
     embeddings_ref = f"`{project_id}.{gold_dataset}.{embeddings_table}`"
 
+    delta_predicate = (
+        "(e.record_id IS NULL OR c.ingested_at > e.embedded_at)" if include_updated else "e.record_id IS NULL"
+    )
     filters = [
         "c.search_text IS NOT NULL",
-        "(e.record_id IS NULL OR c.ingested_at > e.embedded_at)",
+        delta_predicate,
     ]
     if since_year is not None:
         filters.append(f"c.signing_year >= {int(since_year)}")
@@ -129,6 +230,28 @@ ORDER BY c.signing_date DESC, c.record_id ASC{limit_clause}
 """.strip()
 
 
+def append_embeddings_batch(
+    client: bigquery.Client,
+    rows: Sequence[dict[str, Any]],
+    project_id: str,
+    dataset_id: str = DEFAULT_GOLD_DATASET,
+    table_name: str = DEFAULT_EMBEDDINGS_TABLE,
+) -> int:
+    """Directly append brand-new embeddings to BigQuery (0 query bytes billed)."""
+    if not rows:
+        return 0
+
+    target_id = f"{project_id}.{dataset_id}.{table_name}"
+    load_config = bigquery.LoadJobConfig(
+        schema=EMBEDDINGS_TABLE_SCHEMA,
+        source_format=bigquery.SourceFormat.NEWLINE_DELIMITED_JSON,
+        write_disposition=bigquery.WriteDisposition.WRITE_APPEND,
+    )
+    load_job = client.load_table_from_json(list(rows), target_id, job_config=load_config)
+    load_job.result()
+    return len(rows)
+
+
 def upsert_embeddings_batch(
     client: bigquery.Client,
     rows: Sequence[dict[str, Any]],
@@ -137,7 +260,7 @@ def upsert_embeddings_batch(
     table_name: str = DEFAULT_EMBEDDINGS_TABLE,
     max_bytes_billed: int | None = None,
 ) -> int:
-    """Load embeddings into a temporary staging table and MERGE into the target table."""
+    """Load embeddings into a temporary staging table and partition-pruned MERGE into target."""
     if not rows:
         return 0
 
@@ -158,10 +281,20 @@ def upsert_embeddings_batch(
         load_job = client.load_table_from_json(list(rows), staging_id, job_config=load_config)
         load_job.result()
 
+        partition_filter = _month_partition_predicates(
+            [row.get("signing_date") for row in rows],
+            "target.signing_date",
+        )
+        on_clause = (
+            f"target.record_id = source.record_id AND {partition_filter}"
+            if partition_filter
+            else "target.record_id = source.record_id"
+        )
+
         merge_sql = f"""
 MERGE `{target_id}` AS target
 USING `{staging_id}` AS source
-ON target.record_id = source.record_id
+ON {on_clause}
 WHEN MATCHED THEN
     UPDATE SET
         embedding = source.embedding,
